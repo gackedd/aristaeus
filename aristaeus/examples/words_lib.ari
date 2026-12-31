@@ -1,0 +1,7 @@
+fn count_words(words: [string]) -> {string: int}
+  var seen: {string: int} = {}
+  for w in words do
+    if has(seen, w) then seen[w] = seen[w] + 1 else seen[w] = 1 end
+  end
+  return seen
+end

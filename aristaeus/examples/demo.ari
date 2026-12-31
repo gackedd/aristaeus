@@ -1,0 +1,26 @@
+-- Aristaeus demo: a tiny bee farm (Aristaeus was the god of beekeeping)
+let names: [string] = ["Clover", "Thyme", "Sage"]
+var honey = [4, 9, 2]
+
+fn total(xs: [int]) -> int
+  var sum = 0
+  for x in xs do sum = sum + x end
+  return sum
+end
+
+fn report()
+  for i = 1, len(names) do
+    print(names[i] .. " hive:\t" .. str(honey[i]) .. " jars")
+  end
+end
+
+check total(honey) == 15
+report()
+push(honey, 5)
+print("total =", total(honey), "average =", total(honey) / len(honey))
+
+fn fib(n: int) -> int
+  if n < 2 then return n end
+  return fib(n - 1) + fib(n - 2)
+end
+print("fib(35) =", fib(35))

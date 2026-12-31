@@ -1,0 +1,59 @@
+-- Chase: move with arrows or WASD, dodge the red hunters
+struct Thing
+  x: float
+  y: float
+end
+
+window(800, 600, "Aristaeus Chase")
+let me = Thing(400.0, 300.0)
+var hunters: [Thing] = []
+var alive = true
+var score = 0.0
+var next_spawn = 0.0
+
+fn toward(from: float, to: float, step: float) -> float
+  if from < to - step then return from + step end
+  if from > to + step then return from - step end
+  return to
+end
+
+while running() do
+  let dt = frame_time()
+  if alive then
+    score = score + dt
+    if key_down("left") or key_down("a") then me.x = me.x - 250 * dt end
+    if key_down("right") or key_down("d") then me.x = me.x + 250 * dt end
+    if key_down("up") or key_down("w") then me.y = me.y - 250 * dt end
+    if key_down("down") or key_down("s") then me.y = me.y + 250 * dt end
+    if me.x < 15 then me.x = 15.0 end
+    if me.x > 785 then me.x = 785.0 end
+    if me.y < 15 then me.y = 15.0 end
+    if me.y > 585 then me.y = 585.0 end
+
+    if score >= next_spawn then
+      push(hunters, Thing(to_float(random(0, 800)), 0.0))
+      next_spawn = next_spawn + 3
+    end
+    for h in hunters do
+      h.x = toward(h.x, me.x, random(40, 130) * dt)
+      h.y = toward(h.y, me.y, random(40, 130) * dt)
+      let dx = h.x - me.x
+      let dy = h.y - me.y
+      if dx * dx + dy * dy < 900 then alive = false end
+    end
+  elseif key_pressed("space") then
+    alive = true
+    score = 0.0
+    next_spawn = 0.0
+    hunters = []
+    me.x = 400.0
+    me.y = 300.0
+  end
+
+  begin_frame("black")
+  circle(me.x, me.y, 15, "yellow")
+  for h in hunters do circle(h.x, h.y, 15, "red") end
+  text("Time: " .. str(to_int(score)), 20, 20, 30, "white")
+  if not alive then text("Caught! Press space", 220, 280, 40, "white") end
+  end_frame()
+end
