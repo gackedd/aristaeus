@@ -1,0 +1,25 @@
+-- Two terminals: run it twice. Type h in the first and j in the second.
+print("host (h) or join (j)?")
+let role = read_line()
+if role == "h" then
+  net_host(5000)
+  print("waiting...")
+  while not net_connected() do wait(0.05) end
+else
+  check net_join("127.0.0.1", 5000)
+end
+var turn = role == "h"
+while net_connected() do
+  if turn then
+    print("you:")
+    net_send(read_line())
+    turn = false
+  else
+    wait(0.02)
+    let m = net_receive()
+    if m ~= "" then
+      print("them: " .. m)
+      turn = true
+    end
+  end
+end

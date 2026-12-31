@@ -1,0 +1,30 @@
+-- enums, match, generics, function values and error handling
+import "../lib/list.ari"
+
+enum Kind Worker, Drone, Queen end
+
+struct Bee
+  name: string
+  kind: Kind
+  jars: int
+end
+
+fn describe(b: Bee) -> string
+  match b.kind
+  case Kind.Queen then return `{b.name} rules the hive`
+  case Kind.Worker, Kind.Drone then return `{b.name} made {b.jars} jars`
+  end
+end
+
+let bees = [Bee("Ada", Kind.Worker, 4), Bee("Max", Kind.Drone, 0), Bee("Vic", Kind.Queen, 0)]
+for line in bees.map(describe) do print(line) end
+
+let busy = bees.filter(fn(b: Bee) -> bool return b.jars > 0 end)
+let total = bees.reduce(0, fn(sum: int, b: Bee) -> int return sum + b.jars end)
+print(`{len(busy)} busy, {total} jars`)
+
+try
+  print(read_file("missing.txt"))
+catch problem
+  print("recovered:", problem)
+end

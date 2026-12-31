@@ -1,0 +1,19 @@
+-- A command line to-do list:  ./aris run examples/todo.ari add buy honey
+let file = "todo.txt"
+var items: [string] = []
+if file_exists(file) then
+  for line in read_file(file).split("\n") do
+    if trim(line) ~= "" then push(items, line) end
+  end
+end
+
+let words = args()
+if len(words) >= 2 and words[1] == "add" then
+  var rest: [string] = []
+  for i = 2, len(words) do push(rest, words[i]) end
+  push(items, rest.join(" "))
+  write_file(file, items.join("\n") .. "\n")
+end
+
+for i = 1, len(items) do print(`{i}. {items[i]}`) end
+if len(items) == 0 then print("nothing to do") end

@@ -1,0 +1,236 @@
+/* ---------- code generation: one temporary per step, so order is left to right ---------- */
+static Buf C; static int ntmp;
+static int has_try, trydepth, tryids[64], looptry;   /* so return/break/continue leave try blocks cleanly */
+static const char *vol(void) { return has_try ? " volatile" : ""; }
+static void cstr(Buf *b, const char *s) { out(b, "\""); for (; *s; s++) { unsigned char c = *s;
+  if (c < 32 || c > 126 || c=='"' || c=='\\' || c=='?') out(b, "\\%03o", c); else out(b, "%c", c); } out(b, "\""); }
+static char *fmt(const char *f, ...) { char t[128]; va_list ap; va_start(ap, f); vsnprintf(t, sizeof t, f, ap); va_end(ap); return strcpy(mem(strlen(t)+1), t); }
+static char *var(Sym *y) { return fmt("%c%d", y->global ? 'g' : 'v', y->id); }
+static char *gen(Node *e);
+static char *temp(Type *t) { char *n = fmt("t%d", ++ntmp); out(&C, "%s %s;\n", ctype(t), n); return n; }
+static char *conv(Node *e, Type *to) { char *v = gen(e); return to == &tf && e->type == &ti ? fmt("(double)%s", v) : v; }
+static char *gen_user(Node *e) {   /* a struct constructor or one of the program's own functions */
+  Node *x = e->a; char *v[16], *r; const char *o = e->s; int l = e->line; (void)l;
+    Type *u = findstruct(o);
+    if (u && u->k == STRUCT) { char *w[32]; int k = 0; for (; x; x = x->next, k++) w[k] = conv(x, u->ft[k]);
+      r = temp(u); out(&C, "%s=ari_gc(sizeof(*%s));\n", r, r); for (int i = 0; i < k; i++) out(&C, "%s->m%d=%s;\n", r, i, w[i]); return r; }
+    Fn *f = &fns[e->fn]; int n = 0; for (; x; x = x->next, n++) v[n] = conv(x, f->pt[n]);
+    r = f->ret == &tv ? 0 : temp(f->ret); if (r) out(&C, "%s=", r);
+    out(&C, "f%d(", e->fn); for (int i = 0; i < n; i++) out(&C, "%s%s", i?",":"", v[i]); out(&C, ");\n"); return r;
+}
+static char *gen(Node *e) {
+  char *r, *a, *b; int l = e->line; const char *o = e->s;
+  switch (e->op) {
+  case E_INT: r = temp(&ti); out(&C, "%s=%lldLL;\n", r, strtoll(e->s,0,10)); return r;
+  case E_FLOAT: r = temp(&tf); out(&C, "%s=%.17g;\n", r, strtod(e->s,0)); return r;
+  case E_STR: r = temp(&ts); out(&C, "%s=", r); cstr(&C, e->s); out(&C, ";\n"); return r;
+  case E_BOOL: r = temp(&tb); out(&C, "%s=%d;\n", r, *e->s=='t'); return r;
+  case E_NAME: r = temp(e->type); out(&C, "%s=%s;\n", r, var(e->sym)); return r;
+  case E_LIST: { Type *el = e->type->elem; r = temp(e->type); out(&C, "%s=ari_new(sizeof(%s));\n", r, ctype(el));
+    for (Node *x = e->a; x; x = x->next) { a = conv(x, el); out(&C, "*(%s*)ari_push(%s)=%s;\n", ctype(el), r, a); } return r; }
+  case E_MAP: { Type *el = e->type->elem; r = temp(e->type); out(&C, "%s=ari_map(sizeof(%s));\n", r, ctype(el));
+    for (Node *x = e->a; x; x = x->next->next) { a = gen(x); b = conv(x->next, el); out(&C, "*(%s*)ari_put(%s,%s)=%s;\n", ctype(el), r, a, b); } return r; }
+  case E_INDEX: a = gen(e->a); b = gen(e->b); r = temp(e->type);
+    if (e->a->type->k == MAP) out(&C, "%s=*(%s*)ari_get(%s,%s,%d);\n", r, ctype(e->type), a, b, l);
+    else if (e->a->type == &ts) out(&C, "%s=ari_char(%s,%s,%d);\n", r, a, b, l);
+    else out(&C, "%s=*(%s*)ari_at(%s,%s,%d);\n", r, ctype(e->type), a, b, l);
+    return r;
+  case E_ENUM: r = temp(e->type); out(&C, "%s=%d;\n", r, e->fn); return r;
+  case E_FNREF: r = temp(e->type); out(&C, "%s=f%d;\n", r, e->fn); return r;
+  case E_LAMBDA: r = temp(e->type); out(&C, "%s=f%d;\n", r, e->d->fn); return r;
+  case E_TUPLE: { r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));\n", r, r); int k = 0;
+    for (Node *x = e->a; x; x = x->next, k++) { a = conv(x, e->type->ft[k]); out(&C, "%s->m%d=%s;\n", r, k, a); } return r; }
+  case E_PICK: case E_FIELD: a = gen(e->a); r = temp(e->type); out(&C, "%s=%s->m%d;\n", r, a, e->fn); return r;
+  case E_UN: a = gen(e->a); r = temp(e->type);
+    if (*o=='n') out(&C, "%s=!%s;\n", r, a); else if (e->type == &ti) out(&C, "%s=ari_sub(0,%s,%d);\n", r, a, l); else out(&C, "%s=-%s;\n", r, a);
+    return r;
+  case E_BIN:
+    if (!strcmp(o,"and") || !strcmp(o,"or")) { a = gen(e->a); r = temp(&tb); out(&C, "%s=%s;\nif(%s%s){\n", r, a, *o=='o'?"!":"", r);
+      b = gen(e->b); out(&C, "%s=%s;\n}\n", r, b); return r; }
+    a = gen(e->a); b = gen(e->b); r = temp(e->type);
+    if (!strcmp(o,"..")) out(&C, "%s=ari_join(%s,%s);\n", r, a, b);
+    else if (!strcmp(o,"/")) out(&C, "if((double)%s==0)ari_fail(\"divide by zero\",%d);\n%s=(double)%s/(double)%s;\n", b, l, r, a, b);
+    else if (e->type == &ti) out(&C, "%s=ari_%s(%s,%s,%d);\n", r, *o=='+'?"add":*o=='-'?"sub":*o=='*'?"mul":*o=='%'?"mod":"div", a, b, l);
+    else if (e->a->type == &ts) out(&C, "%s=strcmp(%s,%s)%s0;\n", r, a, b, *o=='~'?"!=":o);
+    else out(&C, "%s=%s%s%s;\n", r, a, *o=='~'?"!=":o, b);
+    return r;
+  case E_CALL: {
+    Node *x = e->a; char *v[16];
+    if (e->sym || e->decl) { char *fp, *w[16]; int k = 0;
+      if (e->sym) { fp = temp(e->sym->type); out(&C, "%s=%s;\n", fp, var(e->sym)); }
+      else { char *obj = gen(x); fp = temp(e->decl->ft[e->fn]); out(&C, "%s=%s->m%d;\n", fp, obj, e->fn); x = x->next; }
+      FnType *ft = (FnType*)(e->sym ? e->sym->type : e->decl->ft[e->fn]);
+      for (; x; x = x->next, k++) w[k] = conv(x, ft->arg[k]);
+      r = ft->ret == &tv ? 0 : temp(ft->ret); if (r) out(&C, "%s=", r);
+      out(&C, "%s(", fp); for (int i = 0; i < k; i++) out(&C, "%s%s", i?",":"", w[i]); out(&C, ");\n"); return r; }
+    if (e->user > 0) return gen_user(e);
+    if (!strcmp(o,"str") && x->type->k == ENUM) { a = gen(x); r = temp(&ts); out(&C, "%s=enum%d[%s];\n", r, x->type->sid, a); return r; }
+    if (!strcmp(o,"print")) { int n = nargs(x), i = 0; char **p = mem(n * sizeof *p); for (Node *y = x; y; y = y->next) p[i++] = gen(y);
+      for (i = 0; x; x = x->next, i++) { if (i) out(&C, "putchar(' ');\n"); if (x->type->k == ENUM) out(&C, "w_s(enum%d[%s]);\n", x->type->sid, p[i]); else out(&C, "SHOW(%s);\n", p[i]); } out(&C, "putchar('\\n');\n"); return 0; }
+    if (!strcmp(o,"has")) { a = gen(x); b = gen(x->next); r = temp(&tb); out(&C, "%s=ari_find(%s,%s)>=0;\n", r, a, b); return r; }
+    if (!strcmp(o,"remove")) { a = gen(x); b = gen(x->next); out(&C, "ari_remove(%s,%s);\n", a, b); return 0; }
+    if (!strcmp(o,"keys")) { a = gen(x); r = temp(e->type); out(&C, "%s=ari_keys(%s);\n", r, a); return r; }
+    if (!strcmp(o,"read_file")) { a = gen(x); r = temp(&ts); out(&C, "%s=ari_read_file(%s,%d);\n", r, a, l); return r; }
+    if (!strcmp(o,"file_exists")) { a = gen(x); r = temp(&tb); out(&C, "%s=ari_exists(%s);\n", r, a); return r; }
+    if (!strcmp(o,"write_file") || !strcmp(o,"append_file")) { a = gen(x); b = gen(x->next); out(&C, "ari_write(%s,%s,\"%sb\",%d);\n", a, b, *o=='w'?"w":"a", l); return 0; }
+    if (!strcmp(o,"push")) { a = gen(x); b = conv(x->next, x->type->elem); out(&C, "*(%s*)ari_push(%s)=%s;\n", ctype(x->type->elem), a, b); return 0; }
+    if (!strcmp(o,"pop")) { a = gen(x); r = temp(e->type); out(&C, "%s=*(%s*)ari_pop(%s,%d);\n", r, ctype(e->type), a, l); return r; }
+    if (!strcmp(o,"len")) { a = gen(x); r = temp(&ti); out(&C, x->type == &ts ? "%s=(long long)strlen(%s);\n" : x->type->k == MAP ? "%s=%s->keys->len;\n" : "%s=%s->len;\n", r, a); return r; }
+    if (!strcmp(o,"str")) { a = gen(x); r = temp(&ts); out(&C, "%s=STR(%s);\n", r, a); return r; }
+    if (!strcmp(o,"to_int") || !strcmp(o,"to_float")) { a = gen(x); r = temp(e->type); int f = o[3]=='f';
+      if (x->type == &ts) out(&C, "%s=ari_parse_%s(%s,%d);\n", r, f?"f":"i", a, l);
+      else if (!f && x->type == &tf) out(&C, "%s=ari_trunc(%s,%d);\n", r, a, l);
+      else out(&C, "%s=%s;\n", r, a);
+      return r; }
+    if (!strcmp(o,"sqrt")) { a = conv(x, &tf); r = temp(&tf); out(&C, "if(%s<0)ari_fail(\"sqrt of a negative\",%d);\n%s=sqrt(%s);\n", a, l, r, a); return r; }
+    if (!strcmp(o,"read_line")) { r = temp(&ts); out(&C, "%s=ari_read();\n", r); return r; }
+    if (!strcmp(o,"abs") || !strcmp(o,"min") || !strcmp(o,"max") || !strcmp(o,"clamp")) { char *p = conv(x, e->type), *q = x->next ? conv(x->next, e->type) : 0; r = temp(e->type);
+      if (*o=='c') { char *h = conv(x->next->next, e->type); out(&C, "%s=%s<%s?%s:%s>%s?%s:%s;\n", r, p, q, q, p, h, h, p); }
+      else if (q) out(&C, "%s=%s%s%s?%s:%s;\n", r, p, o[1]=='i' ? "<" : ">", q, p, q);
+      else if (e->type == &ti) out(&C, "%s=%s<0?ari_sub(0,%s,%d):%s;\n", r, p, p, l, p); else out(&C, "%s=fabs(%s);\n", r, p);
+      return r; }
+    if (!strcmp(o,"sort")) { a = gen(x); Type *el = x->type->elem; out(&C, "ari_sort(%s,%d);\n", a, el == &ti ? 0 : el == &tf ? 1 : 2); return 0; }
+    if (!strcmp(o,"reverse")) { a = gen(x); out(&C, "ari_reverse(%s);\n", a); return 0; }
+    int nat = findnative(o);
+    if (nat >= 0) { const Native *nv = &natives[nat]; char *w[8]; int k = 0;
+      for (; x; x = x->next, k++) w[k] = conv(x, nv->args[k]=='f' ? &tf : x->type);
+      r = nv->ret=='v' ? 0 : temp(e->type); if (r) out(&C, "%s=", r);
+      out(&C, "ari_%s%s(", o, !strcmp(o,"join") ? "_list" : !strcmp(o,"find") ? "_text" : ""); for (int i = 0; i < k; i++) out(&C, "%s,", w[i]); out(&C, "%d);\n", l); return r; }
+  }
+  }
+  return 0;
+}
+static void body(Node *s) {
+  for (; s; s = s->next) switch (s->op) {
+    case S_LET: { char *v = conv(s->a, s->sym->type);
+      if (s->sym->global) out(&C, "g%d=%s;\n", s->sym->id, v); else out(&C, "%s%s v%d=%s;\n", ctype(s->sym->type), vol(), s->sym->id, v); break; }
+    case S_ASSIGN: { Node *l = s->a;
+      if (l->op == E_NAME) { char *v = conv(s->b, l->type); out(&C, "%s=%s;\n", var(l->sym), v); }
+      else if (l->op == E_FIELD) { char *a = gen(l->a), *v = conv(s->b, l->type); out(&C, "%s->m%d=%s;\n", a, l->fn, v); }
+      else if (l->a->type->k == MAP) { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_put(%s,%s)=%s;\n", ctype(l->type), a, i, v); }
+      else { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_at(%s,%s,%d)=%s;\n", ctype(l->type), a, i, s->line, v); }
+      break; }
+    case S_TRY: { int k = ++ntmp;
+      out(&C, "{Try h%d;h%d.prev=ari_top;h%d.depth=depth;ari_top=&h%d;\nif(!setjmp(h%d.j)){\n", k,k,k,k,k);
+      tryids[trydepth++] = k; body(s->b); trydepth--;
+      out(&C, "ari_top=h%d.prev;\n}else{\nari_top=h%d.prev;depth=h%d.depth;\nconst char*%s v%d=ari_err;\n", k,k,k, vol(), s->sym->id);
+      body(s->c); out(&C, "}}\n"); break; }
+    case S_MATCH: { char *m = gen(s->a); char *done = temp(&tb); out(&C, "%s=0;\n", done);
+      for (Node *c = s->b; c; c = c->next) { char *hit = temp(&tb); out(&C, "%s=0;\n", hit);
+        for (Node *v = c->a; v; v = v->next) { char *x = gen(v);
+          if (s->a->type == &ts) out(&C, "%s|=!strcmp(%s,%s);\n", hit, m, x); else out(&C, "%s|=%s==%s;\n", hit, m, x); }
+        out(&C, "if(!%s&&%s){\n%s=1;\n", done, hit, done); body(c->b); out(&C, "}\n"); }
+      if (s->fn) { out(&C, "if(!%s){\n", done); body(s->c); out(&C, "}\n"); }
+      break; }
+    case S_IF: { char *c = gen(s->a); out(&C, "if(%s){\n", c); body(s->b); out(&C, "}else{\n"); body(s->c); out(&C, "}\n"); break; }
+    case S_WHILE: { out(&C, "for(;;){\n"); char *c = gen(s->a); out(&C, "if(!%s)break;\n", c); int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}\n"); break; }
+    case S_FOR: { char *a = gen(s->a), *z = gen(s->c), *d = s->d ? gen(s->d) : "1"; int k = ++ntmp;
+      out(&C, "{long long s%d=%s;if(!s%d)ari_fail(\"loop step is 0\",%d);\n", k, d, k, s->line);
+      out(&C, "for(long long i%d=%s;s%d>0?i%d<=%s:i%d>=%s;i%d+=s%d){long long v%d=i%d;\n", k, a, k, k, z, k, z, k, k, s->sym->id, k);
+      int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}}\n"); break; }
+    case S_EACH: { char *a = gen(s->a); int k = ++ntmp; Type *t = s->sym->type;
+      out(&C, "for(long long i%d=1;i%d<=%s->len;i%d++){%s v%d=*(%s*)ari_at(%s,i%d,%d);\n", k, k, a, k, ctype(t), s->sym->id, ctype(t), a, k, s->line);
+      int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}\n"); break; }
+    case S_RETURN: { char *v = s->a ? conv(s->a, fns[cur].ret) : 0; if (trydepth) out(&C, "ari_top=h%d.prev;\n", tryids[0]);
+      if (v) out(&C, "depth--;return %s;\n", v); else out(&C, "depth--;return;\n"); break; }
+    case S_BREAK: case S_CONTINUE: if (trydepth > looptry) out(&C, "ari_top=h%d.prev;\n", tryids[looptry]);
+      out(&C, s->op == S_BREAK ? "break;\n" : "continue;\n"); break;
+    case S_CHECK: { char *c = gen(s->a); out(&C, "if(!%s)ari_fail(\"check failed\",%d);\n", c, s->line); break; }
+    case S_EXPR: gen(s->a); break;
+  }
+}
+
+static const char *RUNTIME =
+#include "runtime_str.h"
+;
+
+static const char *GFX =
+#include "gfx_str.h"
+;
+
+static void compile(void) {
+  Node head = {0}, *tail = &head;
+  /* pass 1: parse; record every signature so call order doesn't matter */
+  int *at = mem(sizeof(int) * MAXF);
+  for (int i = 0; i + 1 < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "struct")) {
+    int save = pos; pos = i + 1; char *name = ident(); pos = save;
+    if (findstruct(name)) die(toks[i].line, "struct '%s' is declared twice", name);
+    if (nstruct >= MAXS) die(toks[i].line, "too many structs");
+    Type *u = mem(sizeof *u); u->k = STRUCT; u->name = name; u->sid = nstruct;
+    u->cname = mem(32); snprintf(u->cname, 32, "struct S%d*", nstruct); structs[nstruct++] = u;
+  }
+  for (int i = 0; i + 1 < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "enum")) {
+    int save = pos; pos = i + 1; char *name = ident(); pos = save;
+    if (findstruct(name)) die(toks[i].line, "'%s' is declared twice", name);
+    if (nstruct >= MAXS) die(toks[i].line, "too many types");
+    Type *u = mem(sizeof *u); u->k = ENUM; u->name = name; u->sid = nstruct; structs[nstruct++] = u; }
+  for (int i = 0; i < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "try")) has_try = 1;
+  while (toks[pos].kind != T_EOF) {
+    int line = LINE;
+    nglobals_seen = 0; for (Node *s = head.next; s; s = s->next) nglobals_seen += s->op == S_LET;
+    if (eat("enum")) { Type *u = findstruct(ident());
+      while (!eat("end")) { char *name = ident(); for (int i = 0; i < u->nf; i++) if (!strcmp(u->field[i], name)) die(LINE, "'%s' is repeated", name);
+        if (u->nf >= 32) die(LINE, "too many values"); u->field[u->nf++] = name; eat(","); }
+      if (!u->nf) die(line, "an enum needs at least one value"); continue; }
+    if (eat("struct")) { Type *u = findstruct(ident());
+      while (!eat("end")) { char *name = ident(); need(":");
+        for (int i = 0; i < u->nf; i++) if (!strcmp(u->field[i], name)) die(LINE, "field '%s' is repeated", name);
+        if (u->nf >= 32) die(LINE, "too many fields"); u->field[u->nf] = name; u->ft[u->nf++] = ptype(); eat(","); }
+      if (!u->nf) die(line, "a struct needs at least one field"); continue; }
+    if (!eat("fn")) { tail = tail->next = stmt(); while (tail->next) tail = tail->next; continue; }
+    if (nfn >= MAXF) die(line, "too many functions");
+    Fn *f = &fns[nfn]; char *name = ident(); if (findstruct(name)) die(line, "'%s' is already a struct", name); if (findfn(name) >= 0) die(line, "function '%s' is declared twice", name);
+    f->name = name; f->line = line; f->ret = &tv;
+    if (eat("<")) { do { if (f->ntp >= 4) die(line, "too many type names"); Type *p = mem(sizeof *p); p->k = PARAM; p->name = ident(); p->sid = f->ntp; f->tp[f->ntp++] = p; tparams[ntparams++] = p; } while (eat(",")); need(">"); }
+    need("(");
+    while (!eat(")")) { if (f->n >= 16) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n++] = ptype(); if (!is(")")) need(","); }
+    if (eat("->")) f->ret = ptype();
+    f->body = block(); need("end");
+    ntparams = 0; fns[nfn++].at = nglobals_seen;
+  }
+  for (int i = 0; i < nlambda; i++) { Lambda *l = &lambdas[i]; if (nfn >= MAXF) die(l->line, "too many functions");
+    Fn *f = &fns[nfn]; f->name = "(anonymous)"; f->line = l->line; f->n = l->n; f->ret = l->ret; f->body = l->body; f->at = l->at;
+    for (int k = 0; k < l->n; k++) { f->pn[k] = l->pn[k]; f->pt[k] = l->pt[k]; }
+    Node *ref = l->ref; ref->d = node(0, l->line); ref->d->fn = nfn++; }
+  /* pass 2: check top level, then each function with the globals declared above it */
+  stmts(head.next);
+  Sym *globals = scope;
+  for (cur = 0; cur < nfn; cur++) {
+    Fn *f = &fns[cur]; if (f->ntp) continue; scope = globals; while (scope && scope->id >= f->at) scope = scope->next;
+    depth = 1; for (int i = 0; i < f->n; i++) f->params[i] = declare(f->pn[i], f->pt[i], 0, f->line);
+    stmts(f->body);
+    if (f->ret != &tv && !returns(f->body)) die(f->line, "function '%s' can finish without returning %s", f->name, tname(f->ret));
+  }
+  /* a function must not run before the globals it reads exist */
+  for (int changed = 1; changed; ) { changed = 0;
+    for (int i = 0; i < nfn; i++) for (int j = 0; j < nfn; j++) if (fns[i].calls[j])
+      for (int g = 0; g < nglobal; g++) if (fns[j].uses[g] && !fns[i].uses[g]) fns[i].uses[g] = changed = 1; }
+  for (Site *s = sites; s; s = s->next) for (int g = s->ready; g < nglobal; g++)
+    if (fns[s->fn].uses[g]) die(s->line, "'%s' is called before a global it uses is declared", fns[s->fn].name);
+  /* pass 3: emit */
+  out(&C, "static const char*ari_files[]={"); for (int i = 0; i < nfiles; i++) { cstr(&C, files[i]); out(&C, ","); } out(&C, "};\n");
+  out(&C, "%s", RUNTIME);
+  if (uses_gfx) out(&C, "%s", GFX);
+  for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT) out(&C, "struct S%d;\n", i);
+    else { out(&C, "static const char*const enum%d[]={", i); for (int k = 0; k < structs[i]->nf; k++) out(&C, "\"%s\",", structs[i]->field[k]); out(&C, "};\n"); }
+  for (int i = 0; i < nft; i++) if (!generic(&fts[i]->t)) { out(&C, "typedef %s(*F%d)(", ctype(fts[i]->ret), i);
+    for (int k = 0; k < fts[i]->n; k++) out(&C, "%s%s", k?",":"", ctype(fts[i]->arg[k])); out(&C, fts[i]->n ? ");\n" : "void);\n"); }
+  for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT && !(structs[i]->tuple && generic(structs[i]))) { out(&C, "struct S%d{", i);
+    for (int k = 0; k < structs[i]->nf; k++) out(&C, "%s m%d;", ctype(structs[i]->ft[k]), k); out(&C, "};\n"); }
+  for (Sym *y = globals; y; y = y->next) out(&C, "static %s g%d;\n", ctype(y->type), y->id);
+  for (int i = 0; i <= 2 * nfn - 1; i++) {
+    int k = i % nfn; Fn *f = &fns[k]; int def = i >= nfn; if (f->ntp) continue;
+    out(&C, "static %s f%d(", ctype(f->ret), k);
+    for (int p = 0; p < f->n; p++) out(&C, "%s%s v%d", p?",":"", ctype(f->pt[p]), f->params[p]->id);
+    out(&C, f->n ? ")" : "void)");
+    if (!def) { out(&C, ";\n"); continue; }
+    cur = k; out(&C, "{\nif(++depth>50000)ari_fail(\"recursion too deep\",%d);\n", f->line); body(f->body);
+    out(&C, f->ret == &tv ? "depth--;\n}\n" : "__builtin_unreachable();\n}\n");
+  }
+  cur = -1;
+  out(&C, "static void ari_roots(void){\nari_mark((uintptr_t)ari_err);\n");
+  for (Sym *y = globals; y; y = y->next) if (y->type->k >= STR) out(&C, "ari_mark((uintptr_t)g%d);\n", y->id);
+  out(&C, "}\n__attribute__((noinline)) static void ari_main(void){\n"); body(head.next);
+  out(&C, "}\nint main(int argc,char**argv){ari_argc=argc;ari_argv=argv;ari_bottom=(char*)__builtin_frame_address(0);ari_stress=getenv(\"ARIS_GC_STRESS\")!=0;ari_main();return 0;}\n");
+}
+

@@ -1,0 +1,7 @@
+import "words_lib.ari"
+
+let counts = count_words(["bee", "honey", "bee", "hive", "bee"])
+for word in keys(counts) do
+  print(word, counts[word])
+end
+check counts["bee"] == 3

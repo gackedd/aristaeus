@@ -1,0 +1,12 @@
+window(800, 600, "3D")
+while running() do
+  let lift = 0.5 + (to_int(clock_seconds() * 2) % 2) * 0.5
+  begin_frame("black")
+  begin_3d(6, 6, 6, 0, 0, 0)
+  grid(10, 1.0)
+  cube(0, lift, 0, 1, 1, 1, "red")
+  sphere(2, 0.5, 0, 0.5, "blue")
+  end_3d()
+  text("3D works", 20, 20, 30, "white")
+  end_frame()
+end
