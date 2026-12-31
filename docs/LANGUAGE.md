@@ -99,7 +99,7 @@ failed check, recursion deeper than 50,000.
 Memory is freed automatically by a mark-and-sweep garbage collector.
 
 ## Not yet
-Closures, generic structs, enums with data, threads, binary files.
+Closures, generic structs, enums with data, optional values, threads, JSON.
 
 For windows, sound, live input and random numbers, see GRAPHICS.md. This is an early version: expect changes.
 
@@ -204,3 +204,35 @@ names such as `wait` or `len`; your function then replaces the built-in in the w
 ## More built-ins
 `clamp(x, low, high)`, `lerp(a, b, t)`, `parse_int(s, fallback)`, `parse_float(s, fallback)`,
 `rgb(r, g, b)`.
+
+## Operators and literals (0.8)
+`^` is power (int stays int; a float on either side gives float). Bit operators work on int:
+`& | << >>`, `~` between two values is xor and `~x` is not. `>>` shifts in zeros.
+Numbers can be `1_000`, `0xFF` or `1e6`. Block comments are `--[[ ... ]]`.
+
+## Printing and comparing
+`print` and `str` work on lists, maps, structs and tuples. `==` and `~=` compare their
+contents. Very deep or self-containing values are cut off with `...` when printed, and
+comparing them can stop the program.
+
+## Maps and loops
+Map keys can be `string` or `int`: `var m: {int: string} = {}`.
+
+    for k, v in m do ... end          -- map keys and values
+    for k in m do ... end             -- map keys
+    for i, item in xs do ... end      -- position and item
+
+## More built-ins (0.8)
+| Call | Does |
+|---|---|
+| `insert(list, i, v)` / `remove_at(list, i)` | add or take out at position i |
+| `slice(list, i, j)` | copy of items i through j |
+| `contains(list_or_string, v)` | true or false |
+| `get(map, key, fallback)` | value, or the fallback if the key is missing |
+| `ord(s)` / `chr(n)` | first byte as a number, and back |
+| `list_dir(path)` | sorted names in a folder |
+| `read_bytes(path)` / `write_bytes(path, list)` | binary files as `[int]` |
+| `run(program, args)` | `(exit code, output)`; no shell is involved |
+| `input_ready()` | is input waiting, so `read_line` won't pause |
+
+`lib/http.ari` has `get` and `post` and needs `curl` installed.

@@ -25,7 +25,7 @@ t 'condition must be bool' 'if 1 then end'
 t 'takes 1' 'fn f(a: int) end\nf()'
 t 'false' 'var a: [int] = []\nprint(len(a) > 0 and a[1] == 1)'
 t '5.0' 'print(10 / 2)'
-t "can't print" 'print([1])'
+t '[1]' 'print([1])'
 t '7 Ann' 'struct P\nname: string\nhp: int\nend\nlet p = P("Ann", 10)\np.hp = p.hp - 3\nprint(p.hp, p.name)'
 t '2' 'struct N\nkids: [N]\nend\nlet r = N([])\npush(r.kids, N([]))\npush(r.kids, N([]))\nprint(len(r.kids))'
 t "no field 'x'" 'struct P\na: int\nend\nprint(P(1).x)'
@@ -98,6 +98,29 @@ t 'expected 3 values' 'fn pt() -> (int, int) return 1, 2 end\nlet a, b, c = pt()
 t 'returned value must be int' 'fn pt() -> (int, int) return 1, "a" end'
 # library
 t '10 2.5 5.0 42 -1 1.5 #ff8000' 'print(clamp(99, 0, 10), clamp(2.5, 0, 9), lerp(0, 10, 0.5), parse_int("42", -1), parse_int("4x", -1), parse_float("1.5", 0), rgb(255, 128, 0))'
+# printing and comparing whole values
+t '[1, 2] ["a"] {"k": 1.5} P(n: "x", kids: []) (3, true)' 'struct P n: string\n kids: [P] end\nfn two() -> (int, bool) return 3, true end\nlet t = two()\nprint([1, 2], ["a"], {"k": 1.5}, P("x", []), two())'
+t 'true false true true' 'struct P a: int\n b: [string] end\nprint([1, 2] == [1, 2], P(1, ["x"]) == P(1, ["y"]), {1: [2]} == {1: [2]}, [[1]] ~= [[2]])'
+# int keys and loops
+t '20 0 2 [3, 7]' 'var m: {int: int} = {}\nm[7] = 10\nm[3] = 0\nm[7] += 10\nvar k = keys(m)\nsort(k)\nprint(m[7], get(m, 99, 0), len(m), k)'
+t '1a 2b x=1 y=2 xy' 'for i, v in ["a", "b"] do print(`{i}{v}`) end\nlet m = {"x": 1, "y": 2}\nfor k, v in m do print(`{k}={v}`) end\nvar s = ""\nfor k in m do s ..= k end\nprint(s)'
+# operators, literals, comments
+t '1024 -4 512 2 7 5 -1 16 4 255 1000000.0 1000' '--[[ block\n comment ]]\nprint(2^10, -2^2, 2^3^2, 6 & 3, 6 | 3, 6 ~ 3, ~0, 1 << 4, 16 >> 2, 0xFF, 1e6, 1_000)'
+t 'shift must be' 'print(1 << 64)'
+t '5' 'fn f() -> int\n var i = 0\n while true do\n  i += 1\n  if i == 5 then return i end\n end\nend\nprint(f())'
+t 'without returning' 'fn f() -> int while true do break end end'
+# list helpers, characters, programs, bytes, folders
+t '[0, 1, 2, 3] 1 [1, 2] true false true 98 c' 'var a = [1, 3]\ninsert(a, 2, 2)\ninsert(a, 1, 0)\ninsert(a, 5, 9)\nremove_at(a, 5)\nprint(a, remove_at([1, 2], 1), slice(a, 2, 3), a.contains(3), contains(a, 9), contains("abc", "bc"), ord("b"), chr(99))'
+t 'index out of range' 'insert([1], 3, 1)'
+t '0 hi' 'let code, text = run("echo", ["hi"])\nprint(code, trim(text))'
+t '[0, 65, 255] ["b"]' "write_bytes(\"$T/bin\", [0, 65, 255])\nlet a = read_bytes(\"$T/bin\")\nlet c, o = run(\"mkdir\", [\"-p\", \"$T/d\"])\nwrite_file(\"$T/d/b\", \"\")\nprint(a, list_dir(\"$T/d\"))"
+t '200000' 'var s = "ab"\nfor i = 1, 17 do s ..= s end\nvar n = 0\nfor i = 1, 200000 do if s[i] == "a" or s[i] == "b" then n += 1 end end\nprint(n)'
+export ARIS_GC_STRESS=1
+t '{1: ["v1"], 2: ["v2"]} true' 'var m: {int: [string]} = {}\nfor i = 1, 2 do m[i] = ["v" .. str(i)] end\nprint(m, str(m) == str(m))'
+unset ARIS_GC_STRESS
+# web library, checked with a local file so no network is needed
+printf 'served' > "$T/page"; cp lib/http.ari "$T/http.ari"
+if command -v curl >/dev/null 2>&1; then t '0 served' "import \"http.ari\" as http\\nlet c, b = http.get(\"file://$T/page\")\\nprint(c, b)"; fi
 # two players: a host in the background and a second program that joins it
 cat > "$T/host.ari" <<'ARI'
 net_host(47123)
@@ -138,5 +161,6 @@ t 'drawn' "window(9, 9, \"t\")\nbegin_frame(\"black\")\nsprite(\"$T/r.o\", 3, 32
 t 'bad sprite frame' "window(9, 9, \"t\")\nsprite(\"$T/r.o\", 0, 99, 99, 1, 1, 0, 1)"
 t 'shapes' 'window(9, 9, "t")\nbegin_frame("#102030")\nline(0, 0, 1, 1, rgb(1, 2, 3))\nbegin_3d(1, 1, 1, 0, 0, 0)\nline3d(0, 0, 0, 1, 1, 1, "red")\ncylinder(0, 0, 0, 0, 1, 2, "#ff000080")\nend_3d()\nprint("shapes", text_width("a", 10))\nend_frame()'
 t 'color must look' 'window(9, 9, "t")\nbegin_frame("#12")'
+t 'input ok' 'window(9, 9, "t")\nbegin_frame("black")\nif not mouse_right() and not mouse_clicked() and mouse_wheel() == 0 then print("input ok") end\ntext_font("stub/raylib.h", "a", 1, 1, 10, "red")\nend_frame()'
 unset C_INCLUDE_PATH LIBRARY_PATH
 rm -rf "$T"; echo "$pass passed, $fail failed"; [ $fail = 0 ]

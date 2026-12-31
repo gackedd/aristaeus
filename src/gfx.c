@@ -58,3 +58,8 @@ static void ari_cylinder(double x,double y,double z,double top,double bottom,dou
 static void ari_model(const char*p,double x,double y,double z,double scale,double angle,int l){static char*names[128];static Model m[128];static int n;ari_need(l);
  int i=ari_asset(names,&n,p,l);if(i<0){i=-1-i;m[i]=LoadModel(p);if(!m[i].meshCount)ari_fail("could not load model",l);}
  DrawModelEx(m[i],(Vector3){x,y,z},(Vector3){0,1,0},angle,(Vector3){scale,scale,scale},(Color){255,255,255,255});}
+static _Bool ari_mouse_right(int l){ari_need(l);return IsMouseButtonDown(1);}
+static _Bool ari_mouse_clicked(int l){ari_need(l);return IsMouseButtonPressed(0);}
+static double ari_mouse_wheel(int l){ari_need(l);return GetMouseWheelMove();}
+static void ari_text_font(const char*p,const char*s,double x,double y,long long size,const char*c,int l){static char*names[128];static Font f[128];static int n;ari_need(l);
+ int i=ari_asset(names,&n,p,l);if(i<0){i=-1-i;f[i]=LoadFontEx(p,64,0,0);}DrawTextEx(f[i],s,(Vector2){x,y},size,1,ari_color(c,l));}

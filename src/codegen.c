@@ -7,6 +7,45 @@ static void cstr(Buf *b, const char *s) { out(b, "\""); for (; *s; s++) { unsign
 static char *fmt(const char *f, ...) { char t[128]; va_list ap; va_start(ap, f); vsnprintf(t, sizeof t, f, ap); va_end(ap); return strcpy(mem(strlen(t)+1), t); }
 static char *var(Sym *y) { return fmt("%c%d", y->global ? 'g' : 'v', y->id); }
 static char *gen(Node *e);
+/* show_N and eq_N functions are written on demand, one pair per type that needs them */
+static Buf HP, H; static Type *shown[512], *eqd[512]; static int nshown, neqd;
+static int show_fn(Type *t) {
+  for (int i = 0; i < nshown; i++) if (shown[i] == t) return i;
+  if (nshown >= 512) die(0, "too many printed types");
+  int id = nshown++; shown[id] = t; Buf b = {0};
+  out(&HP, "static void show%d(Str*,%s,int);\n", id, ctype(t));
+  out(&b, "static void show%d(Str*s,%s v,int d){\n", id, ctype(t));
+  if (t == &ti) out(&b, "sb(s,s_i(v));");
+  else if (t == &tf) out(&b, "sb(s,s_f(v));");
+  else if (t == &tb) out(&b, "sb(s,s_b(v));");
+  else if (t == &ts) out(&b, "if(d){sb(s,\"\\\"\");sb(s,v);sb(s,\"\\\"\");}else sb(s,v);");
+  else if (t->k == ENUM) out(&b, "sb(s,enum%d[v]);", t->sid);
+  else if (t->k == FUNC) out(&b, "sb(s,\"<fn>\");");
+  else { out(&b, "if(d>12){sb(s,\"...\");return;}\n");
+    if (t->k == LIST) { int e = show_fn(t->elem); out(&b, "sb(s,\"[\");for(long long i=0;i<v->len;i++){if(i)sb(s,\", \");show%d(s,((%s*)v->data)[i],d+1);}sb(s,\"]\");", e, ctype(t->elem)); }
+    else if (t->k == MAP) { int k = show_fn(t->key), e = show_fn(t->elem); out(&b, "sb(s,\"{\");for(long long i=0;i<v->keys->len;i++){if(i)sb(s,\", \");show%d(s,((%s*)v->keys->data)[i],d+1);sb(s,\": \");show%d(s,((%s*)v->vals->data)[i],d+1);}sb(s,\"}\");", k, ctype(t->key), e, ctype(t->elem)); }
+    else { out(&b, "sb(s,\"%s(\");", t->tuple ? "" : t->name);
+      for (int i = 0; i < t->nf; i++) { int e = show_fn(t->ft[i]); if (i) out(&b, "sb(s,\", \");"); if (!t->tuple) out(&b, "sb(s,\"%s: \");", t->field[i]); out(&b, "show%d(s,v->m%d,d+1);", e, i); }
+      out(&b, "sb(s,\")\");"); } }
+  out(&H, "%s\n}\n", b.s); return id;
+}
+static int eq_fn(Type *t) {
+  for (int i = 0; i < neqd; i++) if (eqd[i] == t) return i;
+  if (neqd >= 512) die(0, "too many compared types");
+  int id = neqd++; eqd[id] = t; Buf b = {0};
+  out(&HP, "static _Bool eq%d(%s,%s,int);\n", id, ctype(t), ctype(t));
+  out(&b, "static _Bool eq%d(%s a,%s c,int d){\n", id, ctype(t), ctype(t));
+  if (t == &ts) out(&b, "return !strcmp(a,c);");
+  else if (t->k == FUNC || t->k < LIST || t->k == ENUM) out(&b, "return a==c;");
+  else { out(&b, "if(a==c)return 1;if(d>1000)ari_fail(\"values are nested too deeply to compare\",0);\n");
+    if (t->k == LIST) { int e = eq_fn(t->elem); out(&b, "if(a->len!=c->len)return 0;for(long long i=0;i<a->len;i++)if(!eq%d(((%s*)a->data)[i],((%s*)c->data)[i],d+1))return 0;", e, ctype(t->elem), ctype(t->elem)); }
+    else if (t->k == MAP) { int e = eq_fn(t->elem); out(&b, "if(a->keys->len!=c->keys->len)return 0;for(long long i=0;i<a->keys->len;i++){long long j=ari_find(c,ARI_K(((%s*)a->keys->data)[i]));if(j<0||!eq%d(((%s*)a->vals->data)[i],((%s*)c->vals->data)[j],d+1))return 0;}", ctype(t->key), e, ctype(t->elem), ctype(t->elem)); }
+    else for (int i = 0; i < t->nf; i++) { int e = eq_fn(t->ft[i]); out(&b, "if(!eq%d(a->m%d,c->m%d,d+1))return 0;", e, i, i); }
+    out(&b, "return 1;"); }
+  out(&H, "%s\n}\n", b.s); return id;
+}
+static char *temp(Type *t);
+static char *tostr(Type *t, const char *v) { int f = show_fn(t); char *r = temp(&ts); out(&C, "{Str s={0};sb(&s,\"\");show%d(&s,%s,0);%s=s.p;}\n", f, v, r); return r; }
 static char *temp(Type *t) { char *n = fmt("t%d", ++ntmp); out(&C, "%s %s;\n", ctype(t), n); return n; }
 static char *conv(Node *e, Type *to) { char *v = gen(e); return to == &tf && e->type == &ti ? fmt("(double)%s", v) : v; }
 static char *gen_user(Node *e) {   /* a struct constructor or one of the program's own functions */
@@ -28,10 +67,10 @@ static char *gen(Node *e) {
   case E_NAME: r = temp(e->type); out(&C, "%s=%s;\n", r, var(e->sym)); return r;
   case E_LIST: { Type *el = e->type->elem; r = temp(e->type); out(&C, "%s=ari_new(sizeof(%s));\n", r, ctype(el));
     for (Node *x = e->a; x; x = x->next) { a = conv(x, el); out(&C, "*(%s*)ari_push(%s)=%s;\n", ctype(el), r, a); } return r; }
-  case E_MAP: { Type *el = e->type->elem; r = temp(e->type); out(&C, "%s=ari_map(sizeof(%s));\n", r, ctype(el));
-    for (Node *x = e->a; x; x = x->next->next) { a = gen(x); b = conv(x->next, el); out(&C, "*(%s*)ari_put(%s,%s)=%s;\n", ctype(el), r, a, b); } return r; }
+  case E_MAP: { Type *el = e->type->elem; r = temp(e->type); out(&C, "%s=ari_map(sizeof(%s),%d);\n", r, ctype(el), e->type->key == &ti);
+    for (Node *x = e->a; x; x = x->next->next) { a = gen(x); b = conv(x->next, el); out(&C, "*(%s*)ari_put(%s,ARI_K(%s))=%s;\n", ctype(el), r, a, b); } return r; }
   case E_INDEX: a = gen(e->a); b = gen(e->b); r = temp(e->type);
-    if (e->a->type->k == MAP) out(&C, "%s=*(%s*)ari_get(%s,%s,%d);\n", r, ctype(e->type), a, b, l);
+    if (e->a->type->k == MAP) out(&C, "%s=*(%s*)ari_get(%s,ARI_K(%s),%d);\n", r, ctype(e->type), a, b, l);
     else if (e->a->type == &ts) out(&C, "%s=ari_char(%s,%s,%d);\n", r, a, b, l);
     else out(&C, "%s=*(%s*)ari_at(%s,%s,%d);\n", r, ctype(e->type), a, b, l);
     return r;
@@ -42,13 +81,17 @@ static char *gen(Node *e) {
     for (Node *x = e->a; x; x = x->next, k++) { a = conv(x, e->type->ft[k]); out(&C, "%s->m%d=%s;\n", r, k, a); } return r; }
   case E_PICK: case E_FIELD: a = gen(e->a); r = temp(e->type); out(&C, "%s=%s->m%d;\n", r, a, e->fn); return r;
   case E_UN: a = gen(e->a); r = temp(e->type);
-    if (*o=='n') out(&C, "%s=!%s;\n", r, a); else if (e->type == &ti) out(&C, "%s=ari_sub(0,%s,%d);\n", r, a, l); else out(&C, "%s=-%s;\n", r, a);
+    if (*o=='n') out(&C, "%s=!%s;\n", r, a); else if (*o=='~') out(&C, "%s=~%s;\n", r, a); else if (e->type == &ti) out(&C, "%s=ari_sub(0,%s,%d);\n", r, a, l); else out(&C, "%s=-%s;\n", r, a);
     return r;
   case E_BIN:
     if (!strcmp(o,"and") || !strcmp(o,"or")) { a = gen(e->a); r = temp(&tb); out(&C, "%s=%s;\nif(%s%s){\n", r, a, *o=='o'?"!":"", r);
       b = gen(e->b); out(&C, "%s=%s;\n}\n", r, b); return r; }
     a = gen(e->a); b = gen(e->b); r = temp(e->type);
-    if (!strcmp(o,"..")) out(&C, "%s=ari_join(%s,%s);\n", r, a, b);
+    if (!strcmp(o,"^")) { if (e->type == &ti) out(&C, "%s=ari_ipow(%s,%s,%d);\n", r, a, b, l); else out(&C, "%s=pow(%s,%s);\n", r, a, b); }
+    else if (!strcmp(o,"<<") || !strcmp(o,">>")) out(&C, "if(%s<0||%s>63)ari_fail(\"shift must be 0 to 63\",%d);\n%s=(long long)((unsigned long long)%s%s%s);\n", b, b, l, r, a, o, b);
+    else if (strchr("&|~", *o) && o[1] == 0) out(&C, "%s=%s%s%s;\n", r, a, *o=='~' ? "^" : o, b);
+    else if ((!strcmp(o,"==") || !strcmp(o,"~=")) && e->a->type == e->b->type && e->a->type->k >= LIST) { int q = eq_fn(e->a->type); out(&C, "%s=%seq%d(%s,%s,0);\n", r, *o=='~' ? "!" : "", q, a, b); }
+    else if (!strcmp(o,"..")) out(&C, "%s=ari_join(%s,%s);\n", r, a, b);
     else if (!strcmp(o,"/")) out(&C, "if((double)%s==0)ari_fail(\"divide by zero\",%d);\n%s=(double)%s/(double)%s;\n", b, l, r, a, b);
     else if (e->type == &ti) out(&C, "%s=ari_%s(%s,%s,%d);\n", r, *o=='+'?"add":*o=='-'?"sub":*o=='*'?"mul":*o=='%'?"mod":"div", a, b, l);
     else if (e->a->type == &ts) out(&C, "%s=strcmp(%s,%s)%s0;\n", r, a, b, *o=='~'?"!=":o);
@@ -64,18 +107,18 @@ static char *gen(Node *e) {
       r = ft->ret == &tv ? 0 : temp(ft->ret); if (r) out(&C, "%s=", r);
       out(&C, "%s(", fp); for (int i = 0; i < k; i++) out(&C, "%s%s", i?",":"", w[i]); out(&C, ");\n"); return r; }
     if (e->user > 0) return gen_user(e);
-    if (!strcmp(o,"str") && x->type->k == ENUM) { a = gen(x); r = temp(&ts); out(&C, "%s=enum%d[%s];\n", r, x->type->sid, a); return r; }
+    if (!strcmp(o,"str") && x->type->k >= LIST) { a = gen(x); return tostr(x->type, a); }
     if (!strcmp(o,"print")) { int n = nargs(x), i = 0; char **p = mem(n * sizeof *p); for (Node *y = x; y; y = y->next) p[i++] = gen(y);
-      for (i = 0; x; x = x->next, i++) { if (i) out(&C, "putchar(' ');\n"); if (x->type->k == ENUM) out(&C, "w_s(enum%d[%s]);\n", x->type->sid, p[i]); else out(&C, "SHOW(%s);\n", p[i]); } out(&C, "putchar('\\n');\n"); return 0; }
-    if (!strcmp(o,"has")) { a = gen(x); b = gen(x->next); r = temp(&tb); out(&C, "%s=ari_find(%s,%s)>=0;\n", r, a, b); return r; }
-    if (!strcmp(o,"remove")) { a = gen(x); b = gen(x->next); out(&C, "ari_remove(%s,%s);\n", a, b); return 0; }
+      for (i = 0; x; x = x->next, i++) { if (i) out(&C, "putchar(' ');\n"); if (x->type->k >= LIST) { char *z = tostr(x->type, p[i]); out(&C, "w_s(%s);\n", z); } else out(&C, "SHOW(%s);\n", p[i]); } out(&C, "putchar('\\n');\n"); return 0; }
+    if (!strcmp(o,"has")) { a = gen(x); b = gen(x->next); r = temp(&tb); out(&C, "%s=ari_find(%s,ARI_K(%s))>=0;\n", r, a, b); return r; }
+    if (!strcmp(o,"remove")) { a = gen(x); b = gen(x->next); out(&C, "ari_remove(%s,ARI_K(%s));\n", a, b); return 0; }
     if (!strcmp(o,"keys")) { a = gen(x); r = temp(e->type); out(&C, "%s=ari_keys(%s);\n", r, a); return r; }
     if (!strcmp(o,"read_file")) { a = gen(x); r = temp(&ts); out(&C, "%s=ari_read_file(%s,%d);\n", r, a, l); return r; }
     if (!strcmp(o,"file_exists")) { a = gen(x); r = temp(&tb); out(&C, "%s=ari_exists(%s);\n", r, a); return r; }
     if (!strcmp(o,"write_file") || !strcmp(o,"append_file")) { a = gen(x); b = gen(x->next); out(&C, "ari_write(%s,%s,\"%sb\",%d);\n", a, b, *o=='w'?"w":"a", l); return 0; }
     if (!strcmp(o,"push")) { a = gen(x); b = conv(x->next, x->type->elem); out(&C, "*(%s*)ari_push(%s)=%s;\n", ctype(x->type->elem), a, b); return 0; }
     if (!strcmp(o,"pop")) { a = gen(x); r = temp(e->type); out(&C, "%s=*(%s*)ari_pop(%s,%d);\n", r, ctype(e->type), a, l); return r; }
-    if (!strcmp(o,"len")) { a = gen(x); r = temp(&ti); out(&C, x->type == &ts ? "%s=(long long)strlen(%s);\n" : x->type->k == MAP ? "%s=%s->keys->len;\n" : "%s=%s->len;\n", r, a); return r; }
+    if (!strcmp(o,"len")) { a = gen(x); r = temp(&ti); out(&C, x->type == &ts ? "%s=(long long)ari_slen(%s);\n" : x->type->k == MAP ? "%s=%s->keys->len;\n" : "%s=%s->len;\n", r, a); return r; }
     if (!strcmp(o,"str")) { a = gen(x); r = temp(&ts); out(&C, "%s=STR(%s);\n", r, a); return r; }
     if (!strcmp(o,"to_int") || !strcmp(o,"to_float")) { a = gen(x); r = temp(e->type); int f = o[3]=='f';
       if (x->type == &ts) out(&C, "%s=ari_parse_%s(%s,%d);\n", r, f?"f":"i", a, l);
@@ -89,6 +132,16 @@ static char *gen(Node *e) {
       else if (q) out(&C, "%s=%s%s%s?%s:%s;\n", r, p, o[1]=='i' ? "<" : ">", q, p, q);
       else if (e->type == &ti) out(&C, "%s=%s<0?ari_sub(0,%s,%d):%s;\n", r, p, p, l, p); else out(&C, "%s=fabs(%s);\n", r, p);
       return r; }
+    if (!strcmp(o,"insert")) { Type *el = x->type->elem; a = gen(x); b = gen(x->next); char *v2 = conv(x->next->next, el); out(&C, "{%s*z=ari_insert(%s,%s,%d);*z=%s;}\n", ctype(el), a, b, l, v2); return 0; }
+    if (!strcmp(o,"remove_at")) { a = gen(x); b = gen(x->next); r = temp(e->type); out(&C, "%s=*(%s*)ari_at(%s,%s,%d);\nari_delete(%s,%s);\n", r, ctype(e->type), a, b, l, a, b); return r; }
+    if (!strcmp(o,"slice")) { a = gen(x); b = gen(x->next); char *z = gen(x->next->next); r = temp(e->type); out(&C, "%s=ari_slice(%s,%s,%s,%d);\n", r, a, b, z, l); return r; }
+    if (!strcmp(o,"contains")) { a = gen(x); Type *t = x->type; b = conv(x->next, t == &ts ? &ts : t->elem); r = temp(&tb);
+      if (t == &ts) out(&C, "%s=strstr(%s,%s)!=0;\n", r, a, b);
+      else { int q = eq_fn(t->elem); out(&C, "%s=0;for(long long i=0;i<%s->len&&!%s;i++)%s=eq%d(((%s*)%s->data)[i],%s,0);\n", r, a, r, r, q, ctype(t->elem), a, b); }
+      return r; }
+    if (!strcmp(o,"get")) { Type *m = x->type; a = gen(x); b = gen(x->next); char *z = conv(x->next->next, m->elem); r = temp(m->elem);
+      out(&C, "{long long j=ari_find(%s,ARI_K(%s));%s=j<0?%s:((%s*)%s->vals->data)[j];}\n", a, b, r, z, ctype(m->elem), a); return r; }
+    if (!strcmp(o,"run")) { a = gen(x); b = gen(x->next); r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));%s->m1=ari_run(%s,%s,&%s->m0,%d);\n", r, r, r, a, b, r, l); return r; }
     if (!strcmp(o,"sort")) { a = gen(x); Type *el = x->type->elem; out(&C, "ari_sort(%s,%d);\n", a, el == &ti ? 0 : el == &tf ? 1 : 2); return 0; }
     if (!strcmp(o,"reverse")) { a = gen(x); out(&C, "ari_reverse(%s);\n", a); return 0; }
     int nat = findnative(o);
@@ -107,7 +160,7 @@ static void body(Node *s) {
     case S_ASSIGN: { Node *l = s->a;
       if (l->op == E_NAME) { char *v = conv(s->b, l->type); out(&C, "%s=%s;\n", var(l->sym), v); }
       else if (l->op == E_FIELD) { char *a = gen(l->a), *v = conv(s->b, l->type); out(&C, "%s->m%d=%s;\n", a, l->fn, v); }
-      else if (l->a->type->k == MAP) { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_put(%s,%s)=%s;\n", ctype(l->type), a, i, v); }
+      else if (l->a->type->k == MAP) { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_put(%s,ARI_K(%s))=%s;\n", ctype(l->type), a, i, v); }
       else { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_at(%s,%s,%d)=%s;\n", ctype(l->type), a, i, s->line, v); }
       break; }
     case S_TRY: { int k = ++ntmp;
@@ -128,9 +181,14 @@ static void body(Node *s) {
       out(&C, "{long long s%d=%s;if(!s%d)ari_fail(\"loop step is 0\",%d);\n", k, d, k, s->line);
       out(&C, "for(long long i%d=%s;s%d>0?i%d<=%s:i%d>=%s;i%d+=s%d){long long v%d=i%d;\n", k, a, k, k, z, k, z, k, k, s->sym->id, k);
       int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}}\n"); break; }
-    case S_EACH: { char *a = gen(s->a); int k = ++ntmp; Type *t = s->sym->type;
-      out(&C, "for(long long i%d=1;i%d<=%s->len;i%d++){%s v%d=*(%s*)ari_at(%s,i%d,%d);\n", k, k, a, k, ctype(t), s->sym->id, ctype(t), a, k, s->line);
-      int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}\n"); break; }
+    case S_EACH: { char *a = gen(s->a); int k = ++ntmp; Type *c = s->a->type;
+      if (c->k == MAP) { out(&C, "{List*l%d=ari_keys(%s);\nfor(long long i%d=1;i%d<=l%d->len;i%d++){%s%s v%d=*(%s*)ari_at(l%d,i%d,%d);\n", k, a, k, k, k, k, ctype(c->key), vol(), s->sym->id, ctype(c->key), k, k, s->line);
+        out(&C, "if(ari_find(%s,ARI_K(v%d))<0)continue;\n", a, s->sym->id);
+        if (s->c) out(&C, "%s%s v%d=*(%s*)ari_get(%s,ARI_K(v%d),%d);\n", ctype(c->elem), vol(), s->c->sym->id, ctype(c->elem), a, s->sym->id, s->line); }
+      else { out(&C, "{for(long long i%d=1;i%d<=%s->len;i%d++){", k, k, a, k);
+        if (s->c) out(&C, "long long v%d=i%d;%s%s v%d=*(%s*)ari_at(%s,i%d,%d);\n", s->sym->id, k, ctype(c->elem), vol(), s->c->sym->id, ctype(c->elem), a, k, s->line);
+        else out(&C, "%s%s v%d=*(%s*)ari_at(%s,i%d,%d);\n", ctype(c->elem), vol(), s->sym->id, ctype(c->elem), a, k, s->line); }
+      int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}}\n"); break; }
     case S_RETURN: { char *v = s->a ? conv(s->a, fns[cur].ret) : 0; if (trydepth) out(&C, "ari_top=h%d.prev;\n", tryids[0]);
       if (v) out(&C, "depth--;return %s;\n", v); else out(&C, "depth--;return;\n"); break; }
     case S_BREAK: case S_CONTINUE: if (trydepth > looptry) out(&C, "ari_top=h%d.prev;\n", tryids[looptry]);
@@ -218,6 +276,7 @@ static void compile(void) {
   for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT && !(structs[i]->tuple && generic(structs[i]))) { out(&C, "struct S%d{", i);
     for (int k = 0; k < structs[i]->nf; k++) out(&C, "%s m%d;", ctype(structs[i]->ft[k]), k); out(&C, "};\n"); }
   for (Sym *y = globals; y; y = y->next) out(&C, "static %s g%d;\n", ctype(y->type), y->id);
+  size_t mark = C.n;
   for (int i = 0; i <= 2 * nfn - 1; i++) {
     int k = i % nfn; Fn *f = &fns[k]; int def = i >= nfn; if (f->ntp) continue;
     out(&C, "static %s f%d(", ctype(f->ret), k);
@@ -232,5 +291,6 @@ static void compile(void) {
   for (Sym *y = globals; y; y = y->next) if (y->type->k >= STR) out(&C, "ari_mark((uintptr_t)g%d);\n", y->id);
   out(&C, "}\n__attribute__((noinline)) static void ari_main(void){\n"); body(head.next);
   out(&C, "}\nint main(int argc,char**argv){ari_argc=argc;ari_argv=argv;ari_bottom=(char*)__builtin_frame_address(0);ari_stress=getenv(\"ARIS_GC_STRESS\")!=0;ari_main();return 0;}\n");
+  Buf all = {0}; out(&all, "%.*s%s%s%s", (int)mark, C.s, HP.s ? HP.s : "", H.s ? H.s : "", C.s + mark); C = all;
 }
 

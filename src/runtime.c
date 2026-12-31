@@ -18,7 +18,8 @@ static void ari_mark(uintptr_t w){size_t lo=0,hi=nobj;while(lo<hi){size_t m=(lo+
  if(!lo)return;Obj*o=&objs[lo-1];if(w<(uintptr_t)o->p+o->n&&!o->mark){o->mark=1;todo[ntodo++]=lo-1;}}
 __attribute__((noinline))static void ari_stack(void){char here;char*a=&here,*b=ari_bottom;if(a>b){char*t=a;a=b;b=t;}
  a=(char*)(((uintptr_t)a+7)&~(uintptr_t)7);for(;a+8<=b;a+=8){uintptr_t w;memcpy(&w,a,8);ari_mark(w);}}
-static void ari_collect(void){jmp_buf regs;setjmp(regs);qsort(objs,nobj,sizeof*objs,by_addr);ntodo=0;
+static const char*ari_last;
+static void ari_collect(void){ari_last=0;jmp_buf regs;setjmp(regs);qsort(objs,nobj,sizeof*objs,by_addr);ntodo=0;
  ari_stack();ari_roots();
  while(ntodo){Obj o=objs[todo[--ntodo]];for(size_t i=0;i+8<=o.n;i+=8){uintptr_t w;memcpy(&w,o.p+i,8);ari_mark(w);}}
  size_t k=0;live=0;for(size_t i=0;i<nobj;i++){if(objs[i].mark){objs[i].mark=0;live+=objs[i].n;objs[k++]=objs[i];}else free(objs[i].p);}
@@ -36,7 +37,10 @@ static void*ari_push(List*x){if(x->len==x->cap){x->cap=x->cap*2+4;char*d=ari_gc(
 static void*ari_at(List*x,long long i,int l){if(i<1||i>x->len)ari_fail("index out of range",l);return x->data+x->size*(i-1);}
 static void*ari_pop(List*x,int l){if(!x->len)ari_fail("pop from an empty list",l);return x->data+x->size*--x->len;}
 static const char*ari_dup(const char*s,size_t n){char*r=ari_gc(n+1);memcpy(r,s,n);r[n]=0;return r;}
-static const char*ari_char(const char*s,long long i,int l){if(i<1||i>(long long)strlen(s))ari_fail("index out of range",l);return ari_dup(s+i-1,1);}
+static const char*ari_last;static size_t ari_lastn;
+static size_t ari_slen(const char*s){if(s!=ari_last){ari_lastn=strlen(s);ari_last=s;}return ari_lastn;}
+static const char*ari_char(const char*s,long long i,int l){static char one[256][2];if(i<1||i>(long long)ari_slen(s))ari_fail("index out of range",l);
+ unsigned char c=s[i-1];one[c][0]=c;return one[c];}
 static const char*ari_join(const char*a,const char*b);
 static const char*s_i(long long v){char t[32];snprintf(t,32,"%lld",v);return ari_dup(t,strlen(t));}
 static const char*s_f(double v){char t[32];snprintf(t,32,"%.14g",v);if(!strpbrk(t,".en"))strcat(t,".0");return ari_dup(t,strlen(t));}
@@ -52,24 +56,26 @@ static const char*ari_read(void){size_t n=0,c=64;char*s=malloc(c);int ch;if(!s)a
  while((ch=getchar())!=EOF&&ch!='\n'){if(n+2>c){s=realloc(s,c*=2);if(!s)ari_fail("out of memory",0);}s[n++]=ch;}
  const char*r=ari_dup(s,n);free(s);return r;}
 
-/* ---------- maps: string keys, open-addressed hash index over two lists ---------- */
-typedef struct{List*keys,*vals;long long*slot;size_t nslot;}Map;
-static size_t ari_hash(const char*s){size_t h=1469598103u;while(*s)h=(h^(unsigned char)*s++)*16777619u;return h;}
-static size_t ari_slot(Map*m,const char*k){size_t i=ari_hash(k)&(m->nslot-1);
- while(m->slot[i]&&strcmp(((const char**)m->keys->data)[m->slot[i]-1],k))i=(i+1)&(m->nslot-1);return i;}
+/* ---------- maps: string or int keys, hash index over two lists ---------- */
+typedef struct{List*keys,*vals;long long*slot;size_t nslot;int ints;}Map;
+#define ARI_K(x) _Generic((x),long long:(uint64_t)(x),const char*:(uint64_t)(uintptr_t)(x))
+static size_t ari_slot(Map*m,uint64_t k){size_t h=1469598103u;
+ if(m->ints)h=(size_t)((k^(k>>29))*0xBF58476D1CE4E5B9ULL>>17);else for(const char*s=(const char*)(uintptr_t)k;*s;s++)h=(h^(unsigned char)*s)*16777619u;
+ size_t i=h&(m->nslot-1);
+ while(m->slot[i]){uint64_t o=((uint64_t*)m->keys->data)[m->slot[i]-1];if(m->ints?o==k:!strcmp((const char*)(uintptr_t)o,(const char*)(uintptr_t)k))break;i=(i+1)&(m->nslot-1);}return i;}
 static void ari_index(Map*m,size_t n){long long*s=ari_gc(n*sizeof*s);m->slot=s;m->nslot=n;
- for(long long i=0;i<m->keys->len;i++)m->slot[ari_slot(m,((const char**)m->keys->data)[i])]=i+1;}
-static Map*ari_map(size_t size){Map*m=ari_gc(sizeof*m);m->keys=ari_new(sizeof(char*));m->vals=ari_new(size);ari_index(m,8);return m;}
-static long long ari_find(Map*m,const char*k){return m->slot[ari_slot(m,k)]-1;}
-static void*ari_put(Map*m,const char*k){long long i=ari_find(m,k);
+ for(long long i=0;i<m->keys->len;i++)m->slot[ari_slot(m,((uint64_t*)m->keys->data)[i])]=i+1;}
+static Map*ari_map(size_t size,int ints){Map*m=ari_gc(sizeof*m);m->ints=ints;m->keys=ari_new(8);m->vals=ari_new(size);ari_index(m,8);return m;}
+static long long ari_find(Map*m,uint64_t k){return m->slot[ari_slot(m,k)]-1;}
+static void*ari_put(Map*m,uint64_t k){long long i=ari_find(m,k);
  if(i<0){if((size_t)(m->keys->len+1)*2>m->nslot)ari_index(m,m->nslot*2);
-  i=m->keys->len;*(const char**)ari_push(m->keys)=k;ari_push(m->vals);m->slot[ari_slot(m,k)]=i+1;}
+  i=m->keys->len;*(uint64_t*)ari_push(m->keys)=k;ari_push(m->vals);m->slot[ari_slot(m,k)]=i+1;}
  return m->vals->data+m->vals->size*i;}
-static void*ari_get(Map*m,const char*k,int l){long long i=ari_find(m,k);if(i<0)ari_fail("key not in map",l);return m->vals->data+m->vals->size*i;}
-static void ari_remove(Map*m,const char*k){long long i=ari_find(m,k);if(i<0)return;long long last=--m->keys->len;m->vals->len--;
- ((const char**)m->keys->data)[i]=((const char**)m->keys->data)[last];
+static void*ari_get(Map*m,uint64_t k,int l){long long i=ari_find(m,k);if(i<0)ari_fail("key not in map",l);return m->vals->data+m->vals->size*i;}
+static void ari_remove(Map*m,uint64_t k){long long i=ari_find(m,k);if(i<0)return;long long last=--m->keys->len;m->vals->len--;
+ ((uint64_t*)m->keys->data)[i]=((uint64_t*)m->keys->data)[last];
  memmove(m->vals->data+m->vals->size*i,m->vals->data+m->vals->size*last,m->vals->size);ari_index(m,m->nslot);}
-static List*ari_keys(Map*m){List*x=ari_new(sizeof(char*));for(long long i=0;i<m->keys->len;i++){const char*k=((const char**)m->keys->data)[i];*(const char**)ari_push(x)=k;}return x;}
+static List*ari_keys(Map*m){List*x=ari_new(8);for(long long i=0;i<m->keys->len;i++){uint64_t k=((uint64_t*)m->keys->data)[i];*(uint64_t*)ari_push(x)=k;}return x;}
 
 /* ---------- files ---------- */
 static const char*ari_read_file(const char*path,int l){FILE*f=fopen(path,"rb");if(!f)ari_fail("can't open file",l);
@@ -151,3 +157,37 @@ static long long ari_parse_int(const char*s,long long other,int l){(void)l;char*
 static double ari_parse_float(const char*s,double other,int l){(void)l;char*e;double v=strtod(s,&e);return e==s||*e?other:v;}
 static const char*ari_rgb(long long r,long long g,long long b,int l){if(r<0||r>255||g<0||g>255||b<0||b>255)ari_fail("rgb values go from 0 to 255",l);
  char t[8];snprintf(t,8,"#%02x%02x%02x",(int)r,(int)g,(int)b);return ari_dup(t,7);}
+
+/* ---------- building text for print and str ---------- */
+typedef struct{char*p;size_t n,cap;}Str;
+static void sb(Str*s,const char*t){size_t k=strlen(t);if(s->n+k+1>s->cap){size_t c=(s->n+k+1)*2;char*p=ari_gc(c);if(s->n)memcpy(p,s->p,s->n);s->p=p;s->cap=c;}
+ memcpy(s->p+s->n,t,k+1);s->n+=k;if(s->n>(1<<24))ari_fail("value is too large to print",0);}
+/* ---------- list helpers ---------- */
+static void*ari_insert(List*x,long long i,int l){if(i<1||i>x->len+1)ari_fail("index out of range",l);ari_push(x);char*p=x->data+x->size*(i-1);
+ memmove(p+x->size,p,x->size*(x->len-i));return p;}
+static void ari_delete(List*x,long long i){char*p=x->data+x->size*(i-1);memmove(p,p+x->size,x->size*(x->len-i));x->len--;}
+static List*ari_slice(List*x,long long a,long long b,int l){if(a<1||b>x->len||a>b+1)ari_fail("slice out of range",l);
+ List*y=ari_new(x->size);for(long long i=a;i<=b;i++){void*p=ari_push(y);memcpy(p,x->data+x->size*(i-1),x->size);}return y;}
+static long long ari_ipow(long long b,long long e,int l){if(e<0)ari_fail("negative power of an int (use a float)",l);long long r=1;
+ while(e){if(e&1)r=ari_mul(r,b,l);e>>=1;if(e)b=ari_mul(b,b,l);}return r;}
+/* ---------- characters, folders, bytes, other programs ---------- */
+#include <dirent.h>
+#include <poll.h>
+#include <sys/wait.h>
+static long long ari_ord(const char*s,int l){if(!*s)ari_fail("ord of an empty string",l);return (unsigned char)*s;}
+static const char*ari_chr(long long c,int l){if(c<1||c>255)ari_fail("chr needs 1 to 255",l);char t=c;return ari_dup(&t,1);}
+static List*ari_list_dir(const char*path,int l){DIR*d=opendir(path);if(!d)ari_fail("can't open folder",l);List*x=ari_new(sizeof(char*));struct dirent*e;
+ while((e=readdir(d)))if(strcmp(e->d_name,".")&&strcmp(e->d_name,".."))ari_keep(x,ari_dup(e->d_name,strlen(e->d_name)));closedir(d);ari_sort(x,2);return x;}
+static List*ari_read_bytes(const char*path,int l){FILE*f=fopen(path,"rb");if(!f)ari_fail("can't open file",l);List*x=ari_new(8);int c;
+ while((c=fgetc(f))!=EOF)*(long long*)ari_push(x)=c;fclose(f);return x;}
+static void ari_write_bytes(const char*path,List*x,int l){for(long long i=0;i<x->len;i++){long long v=((long long*)x->data)[i];if(v<0||v>255)ari_fail("bytes go from 0 to 255",l);}
+ FILE*f=fopen(path,"wb");if(!f)ari_fail("can't open file for writing",l);int bad=0;for(long long i=0;i<x->len;i++)bad|=fputc((int)((long long*)x->data)[i],f)==EOF;
+ if(fclose(f)||bad)ari_fail("can't write file",l);}
+static _Bool ari_input_ready(int l){(void)l;static int set;if(!set){setvbuf(stdin,0,_IONBF,0);set=1;}struct pollfd p={0,POLLIN,0};return poll(&p,1,0)>0;}
+/* runs a program directly (no shell) and collects what it prints */
+static const char*ari_run(const char*prog,List*args,long long*code,int l){int fd[2];if(args->len>62)ari_fail("too many arguments",l);
+ char*av[64];av[0]=(char*)prog;for(long long i=0;i<args->len;i++)av[i+1]=((char**)args->data)[i];av[args->len+1]=0;
+ fflush(stdout);if(pipe(fd))ari_fail("can't run program",l);pid_t p=fork();if(p<0)ari_fail("can't run program",l);
+ if(!p){dup2(fd[1],1);close(fd[0]);close(fd[1]);execvp(prog,av);_exit(127);}close(fd[1]);
+ Str s={0};sb(&s,"");char buf[4097];ssize_t k;while((k=read(fd[0],buf,4096))>0){buf[k]=0;sb(&s,buf);}close(fd[0]);
+ int st;waitpid(p,&st,0);*code=WIFEXITED(st)?WEXITSTATUS(st):-1;return s.p;}

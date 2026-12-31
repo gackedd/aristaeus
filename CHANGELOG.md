@@ -1,4 +1,9 @@
 # Changelog
+## 0.8.0
+Printing and == for lists, maps, structs and tuples; int map keys; for k, v and for i, item;
+^, bit operators, hex, 1e6, block comments; while true counts as returning; insert, remove_at,
+slice, contains, get, ord, chr, list_dir, read_bytes, write_bytes, run, input_ready; fonts and
+more mouse input; lib/http.ari; faster string indexing.
 ## 0.7.0
 `import ... as name`, multiple return values, built-in names are no longer reserved,
 clamp/lerp/parse_int/parse_float/rgb, hex colors, lines, cylinders, 3D models.

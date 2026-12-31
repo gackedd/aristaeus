@@ -18,7 +18,7 @@ static int reserved(const char *s) {
 }
 static int builtin(const char *s) {
   static const char *w[] = {"abs","min","max","clamp","sort","reverse","has","keys","remove","read_file","write_file","append_file",
-    "file_exists","print","len","push","pop","str","to_int","to_float","read_line","sqrt",0};
+    "file_exists","insert","remove_at","slice","contains","get","run","print","len","push","pop","str","to_int","to_float","read_line","sqrt",0};
   for (int i = 0; w[i]; i++) if (!strcmp(s, w[i])) return 1;
   return findnative(s) >= 0;
 }
@@ -32,7 +32,7 @@ static Type *ptype(void) {
   if (eat("fn")) { Type *a[16], *r = &tv; int n = 0; need("(");
     while (!eat(")")) { if (n >= 16) die(LINE, "too many parameters"); a[n++] = ptype(); if (!is(")")) need(","); }
     if (eat("->")) r = ptype(); return fntype(n, a, r); }
-  if (eat("{")) { need("string"); need(":"); Type *v = ptype(); need("}"); return mapof(v); }
+  if (eat("{")) { Type *k = ptype(); if (k->k != STR && k->k != INT) die(LINE, "map keys must be string or int"); need(":"); Type *v = ptype(); need("}"); return mapof(k, v); }
   if (eat("(")) { Type *e[8]; int n = 0; do { if (n >= 8) die(LINE, "too many values"); e[n++] = ptype(); } while (eat(",")); need(")");
     return n == 1 ? e[0] : tupletype(n, e); }
   if (eat("[")) { Type *e = ptype(); need("]"); return listof(e); }
@@ -56,8 +56,8 @@ static Node *exprlist(const char *close) {
 }
 static int prec(void) {
   static const struct { const char *s; int p; } ops[] = {{"or",1},{"and",2},{"==",3},{"~=",3},{"<",3},{">",3},{"<=",3},{">=",3},
-    {"..",4},{"+",5},{"-",5},{"*",6},{"/",6},{"//",6},{"%",6}};
-  for (int i = 0; i < 15; i++) if (is(ops[i].s)) return ops[i].p;
+    {"|",4},{"~",5},{"&",6},{"<<",7},{">>",7},{"..",8},{"+",9},{"-",9},{"*",10},{"/",10},{"//",10},{"%",10},{"^",12}};
+  for (int i = 0; i < 21; i++) if (is(ops[i].s)) return ops[i].p;
   return 0;
 }
 static Node *primary(void) {
@@ -79,7 +79,7 @@ static Node *primary(void) {
   else if (eat("{")) { n = node(E_MAP, t.line); Node h = {0}, *q = &h;
     while (!eat("}")) { q = q->next = expr(1); need(":"); q = q->next = expr(1); if (!is("}")) need(","); }
     n->a = h.next; }
-  else if (eat("-") || eat("not")) { n = node(E_UN, t.line); n->s = t.s; n->a = expr(strcmp(t.s,"-") ? 3 : 7); }
+  else if (eat("-") || eat("not") || eat("~")) { n = node(E_UN, t.line); n->s = t.s; n->a = expr(strcmp(t.s,"not") ? 11 : 3); }
   else if (t.kind == T_NAME) { pos++; n = node(E_NAME, t.line); n->s = t.s;
     if (eat("(")) { n->op = E_CALL; n->a = exprlist(")"); } }
   else { die(t.line, "expected a value but found '%s'", t.s); return 0; }
@@ -97,7 +97,7 @@ static Node *expr(int level) {
   Node *left = primary(); int p;
   while ((p = prec()) >= level && p) {
     Node *n = node(E_BIN, LINE); n->s = toks[pos++].s; n->a = left;
-    n->b = expr(!strcmp(n->s, "..") ? p : p + 1); left = n;
+    n->b = expr(!strcmp(n->s, "..") || !strcmp(n->s, "^") ? p : p + 1); left = n;
   }
   return left;
 }
@@ -132,8 +132,9 @@ static Node *stmt(void) {
     n->b = h.next; if (eat("else")) { n->fn = 1; n->c = block(); } need("end"); return n; }
   if (eat("while")) { n = node(S_WHILE, line); n->a = expr(1); need("do"); n->b = block(); need("end"); return n; }
   if (eat("for")) {
-    char *name = ident();
-    if (eat("in")) { n = node(S_EACH, line); n->a = expr(1); }
+    char *name = ident(), *second = eat(",") ? ident() : 0;
+    if (second) { need("in"); n = node(S_EACH, line); n->a = expr(1); n->c = node(E_NAME, line); n->c->s = second; }
+    else if (eat("in")) { n = node(S_EACH, line); n->a = expr(1); }
     else { n = node(S_FOR, line); need("="); n->a = expr(1); need(","); n->c = expr(1); if (eat(",")) n->d = expr(1); }
     n->s = name; need("do"); n->b = block(); need("end"); return n;
   }

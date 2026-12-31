@@ -10,3 +10,4 @@ void DrawTexturePro(Texture2D t,Rectangle a,Rectangle b,Vector2 o,float r,Color 
 void DrawCube(Vector3 p,float a,float b,float d,Color c){}void DrawSphere(Vector3 p,float r,Color c){}void DrawGrid(int n,float g){}
 Model LoadModel(const char*p){Model m={1};return m;}void DrawModelEx(Model m,Vector3 p,Vector3 a,float g,Vector3 s,Color c){}
 void DrawLineEx(Vector2 a,Vector2 b,float t,Color c){}int MeasureText(const char*s,int n){return 8;}void DrawLine3D(Vector3 a,Vector3 b,Color c){}void DrawCylinder(Vector3 p,float a,float b,float h,int n,Color c){}
+Font LoadFontEx(const char*p,int s,int*c,int n){Font f={s};return f;}void DrawTextEx(Font f,const char*s,Vector2 p,float a,float b,Color c){}bool IsMouseButtonPressed(int b){return 0;}float GetMouseWheelMove(void){return 0;}

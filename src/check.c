@@ -32,7 +32,7 @@ static Type *subst(Type *t, Type **bind) {
   if (t->k == PARAM) return bind[t->sid];
   if (t->k == STRUCT && t->tuple) { Type *e[8]; for (int i = 0; i < t->nf; i++) e[i] = subst(t->ft[i], bind); return tupletype(t->nf, e); }
   if (t->k == LIST) return listof(subst(t->elem, bind));
-  if (t->k == MAP) return mapof(subst(t->elem, bind));
+  if (t->k == MAP) return mapof(t->key, subst(t->elem, bind));
   if (t->k == FUNC) { FnType *f = (FnType*)t; Type *a[16]; for (int i = 0; i < f->n; i++) a[i] = subst(f->arg[i], bind); return fntype(f->n, a, subst(f->ret, bind)); }
   return t; }
 static int unify(Type *p, Type *t, Type **bind);
@@ -88,16 +88,16 @@ static Type *call(Node *e) {
   if (v && v->type->k == FUNC) { if (v->global && cur >= 0) fns[cur].uses[v->id] = 1; e->sym = v; return indirect(e, v->type, a); }
     Type *u = findstruct(f);
     if (findfn(f) >= 0 || (u && !u->tuple)) { e->user = 1; return user_call(e); } }
-  if (!strcmp(f, "print")) { for (; a; a = a->next) { Type *t = check(a, 0); if (t == &tv || t->k == LIST || t->k == STRUCT || t->k == MAP || t->k == FUNC) die(a->line, "can't print %s (loop over a list instead)", tname(t)); } return &tv; }
+  if (!strcmp(f, "print")) { for (; a; a = a->next) { Type *t = check(a, 0); if (t == &tv || t->k == FUNC) die(a->line, "can't print %s", tname(t)); } return &tv; }
   if (!strcmp(f, "len")) { ARGS(1); Type *t = check(a, 0); if (t != &ts && t->k != LIST && t->k != MAP) die(e->line, "len needs a string, list or map"); return &ti; }
-  if (!strcmp(f, "has") || !strcmp(f, "remove")) { ARGS(2); Type *t = check(a, 0); if (t->k != MAP) die(e->line, "%s needs a map", f); expect(a->next, &ts, "key"); return *f == 'h' ? &tb : &tv; }
-  if (!strcmp(f, "keys")) { ARGS(1); if (check(a, 0)->k != MAP) die(e->line, "keys needs a map"); return listof(&ts); }
+  if (!strcmp(f, "has") || !strcmp(f, "remove")) { ARGS(2); Type *t = check(a, 0); if (t->k != MAP) die(e->line, "%s needs a map", f); expect(a->next, t->key, "key"); return *f == 'h' ? &tb : &tv; }
+  if (!strcmp(f, "keys")) { ARGS(1); Type *t = check(a, 0); if (t->k != MAP) die(e->line, "keys needs a map"); return listof(t->key); }
   if (!strcmp(f, "read_file")) { ARGS(1); expect(a, &ts, "file name"); return &ts; }
   if (!strcmp(f, "file_exists")) { ARGS(1); expect(a, &ts, "file name"); return &tb; }
   if (!strcmp(f, "write_file") || !strcmp(f, "append_file")) { ARGS(2); expect(a, &ts, "file name"); expect(a->next, &ts, "file text"); return &tv; }
   if (!strcmp(f, "push")) { ARGS(2); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "push needs a list"); expect(a->next, t->elem, "pushed value"); return &tv; }
   if (!strcmp(f, "pop")) { ARGS(1); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "pop needs a list"); return t->elem; }
-  if (!strcmp(f, "str")) { ARGS(1); Type *t = check(a, 0); if (!num(t) && t != &tb && t != &ts && t->k != ENUM) die(e->line, "str can't convert %s", tname(t)); return &ts; }
+  if (!strcmp(f, "str")) { ARGS(1); Type *t = check(a, 0); if (t == &tv || t->k == FUNC) die(e->line, "str can't convert %s", tname(t)); return &ts; }
   if (!strcmp(f, "to_int")) { ARGS(1); Type *t = check(a, 0); if (!num(t) && t != &ts) die(e->line, "to_int needs a number or string"); return &ti; }
   if (!strcmp(f, "to_float")) { ARGS(1); Type *t = check(a, 0); if (!num(t) && t != &ts) die(e->line, "to_float needs a number or string"); return &tf; }
   if (!strcmp(f, "sqrt")) { ARGS(1); expect(a, &tf, "sqrt argument"); return &tf; }
@@ -106,13 +106,19 @@ static Type *call(Node *e) {
     if (o->k == STRUCT) for (int k = 0; k < o->nf; k++) if (!strcmp(o->field[k], f) && o->ft[k]->k == FUNC) { e->decl = o; e->fn = k; return indirect(e, o->ft[k], a->next); } }
   if (!strcmp(f, "abs") || !strcmp(f, "min") || !strcmp(f, "max") || !strcmp(f, "clamp")) { ARGS((*f=='a' ? 1 : *f=='c' ? 3 : 2)); int fl = 0;
     for (; a; a = a->next) { Type *t = check(a, 0); if (!num(t)) die(a->line, "%s needs numbers", f); fl |= t == &tf; } return fl ? &tf : &ti; }
+  if (!strcmp(f, "insert")) { ARGS(3); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "insert needs a list"); expect(a->next, &ti, "position"); expect(a->next->next, t->elem, "inserted value"); return &tv; }
+  if (!strcmp(f, "remove_at")) { ARGS(2); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "remove_at needs a list"); expect(a->next, &ti, "position"); return t->elem; }
+  if (!strcmp(f, "slice")) { ARGS(3); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "slice needs a list (use substring for text)"); expect(a->next, &ti, "start"); expect(a->next->next, &ti, "end"); return t; }
+  if (!strcmp(f, "contains")) { ARGS(2); Type *t = check(a, 0); if (t != &ts && t->k != LIST) die(e->line, "contains needs a string or list"); expect(a->next, t == &ts ? &ts : t->elem, "searched value"); return &tb; }
+  if (!strcmp(f, "get")) { ARGS(3); Type *t = check(a, 0); if (t->k != MAP) die(e->line, "get needs a map"); expect(a->next, t->key, "key"); expect(a->next->next, t->elem, "fallback"); return t->elem; }
+  if (!strcmp(f, "run")) { ARGS(2); expect(a, &ts, "program"); expect(a->next, listof(&ts), "arguments"); Type *r[2] = {&ti, &ts}; return tupletype(2, r); }
   if (!strcmp(f, "sort") || !strcmp(f, "reverse")) { ARGS(1); Type *t = check(a, 0);
     if (t->k != LIST || (*f=='s' && !num(t->elem) && t->elem != &ts)) die(e->line, "%s needs a list%s", f, *f=='s' ? " of numbers or strings" : ""); return &tv; }
   int nat = findnative(f);
   if (nat >= 0) { const Native *x = &natives[nat]; ARGS((int)strlen(x->args));
-    for (int k = 0; a; a = a->next, k++) { char c = x->args[k]; expect(a, c=='L'?listof(&ts):c=='i'?&ti:c=='f'?&tf:c=='s'?&ts:&tb, "argument"); }
+    for (int k = 0; a; a = a->next, k++) { char c = x->args[k]; expect(a, c=='I'?listof(&ti):c=='L'?listof(&ts):c=='i'?&ti:c=='f'?&tf:c=='s'?&ts:&tb, "argument"); }
     if (x->gfx) uses_gfx = 1;
-    return x->ret=='L'?listof(&ts):x->ret=='i'?&ti:x->ret=='f'?&tf:x->ret=='s'?&ts:x->ret=='b'?&tb:&tv; }
+    return x->ret=='I'?listof(&ti):x->ret=='L'?listof(&ts):x->ret=='i'?&ti:x->ret=='f'?&tf:x->ret=='s'?&ts:x->ret=='b'?&tb:&tv; }
   die(e->line, "unknown function '%s'", f); return 0;
 }
 static Type *check(Node *e, Type *want) {
@@ -141,12 +147,13 @@ static Type *check(Node *e, Type *want) {
     if (!e->a) { if (!el) die(e->line, "empty list needs a type, like: var xs: [int] = []"); }
     for (Node *x = e->a; x; x = x->next) { if (!el) { el = check(x, 0); if (el == &tv) die(x->line, "a list can't hold nothing"); } else expect(x, el, "list item"); }
     t = listof(el); break; }
-  case E_MAP: { Type *el = want && want->k == MAP ? want->elem : 0;
+  case E_MAP: { Type *el = want && want->k == MAP ? want->elem : 0, *key = want && want->k == MAP ? want->key : 0;
     if (!e->a && !el) die(e->line, "empty map needs a type, like: var m: {string: int} = {}");
-    for (Node *x = e->a; x; x = x->next->next) { expect(x, &ts, "map key");
+    for (Node *x = e->a; x; x = x->next->next) {
+      if (!key) { key = check(x, 0); if (key != &ts && key != &ti) die(x->line, "map keys must be string or int"); } else expect(x, key, "map key");
       if (!el) { el = check(x->next, 0); if (el == &tv) die(x->line, "a map can't hold nothing"); } else expect(x->next, el, "map value"); }
-    t = mapof(el); break; }
-  case E_INDEX: a = check(e->a, 0); expect(e->b, a->k == MAP ? &ts : &ti, "index");
+    t = mapof(key, el); break; }
+  case E_INDEX: a = check(e->a, 0); expect(e->b, a->k == MAP ? a->key : &ti, "index");
     if (a->k == MAP) t = a->elem; else if (a == &ts) t = &ts; else if (a->k == LIST) t = a->elem; else die(e->line, "can't index %s", tname(a)); break;
   case E_CALL: t = call(e); break;
   case E_FIELD: { a = check(e->a, 0); if (a->k != STRUCT) die(e->line, "%s has no fields", tname(a));
@@ -155,6 +162,7 @@ static Type *check(Node *e, Type *want) {
     e->fn = k; t = a->ft[k]; break; }
   case E_UN:
     if (!strcmp(e->s, "not")) { expect(e->a, &tb, "'not' operand"); t = &tb; }
+    else if (*e->s == '~') { expect(e->a, &ti, "'~' operand"); t = &ti; }
     else { t = check(e->a, 0); if (!num(t)) die(e->line, "can't negate %s", tname(t)); }
     break;
   case E_BIN: {
@@ -162,8 +170,9 @@ static Type *check(Node *e, Type *want) {
     if (!strcmp(o,"and") || !strcmp(o,"or")) { expect(e->a, &tb, o); expect(e->b, &tb, o); t = &tb; break; }
     a = check(e->a, 0); b = check(e->b, 0);
     if (!strcmp(o,"..")) { if (a != &ts || b != &ts) die(e->line, "'..' joins strings; got %s and %s (use str())", tname(a), tname(b)); t = &ts; }
-    else if (!strcmp(o,"==") || !strcmp(o,"~=")) { if (!(num(a) && num(b)) && !(a == b && (a == &ts || a == &tb || a->k == ENUM))) die(e->line, "can't compare %s with %s", tname(a), tname(b)); t = &tb; }
-    else if (o[0]=='<' || o[0]=='>') { if (!(num(a) && num(b)) && !(a == &ts && b == &ts)) die(e->line, "can't order %s and %s", tname(a), tname(b)); t = &tb; }
+    else if (!strcmp(o,"==") || !strcmp(o,"~=")) { if (!(num(a) && num(b)) && !(a == b && a != &tv && a->k != FUNC)) die(e->line, "can't compare %s with %s", tname(a), tname(b)); t = &tb; }
+    else if ((o[0]=='<' || o[0]=='>') && o[1] != o[0]) { if (!(num(a) && num(b)) && !(a == &ts && b == &ts)) die(e->line, "can't order %s and %s", tname(a), tname(b)); t = &tb; }
+    else if (strchr("&|~", o[0]) || !strcmp(o,"<<") || !strcmp(o,">>")) { if (a != &ti || b != &ti) die(e->line, "'%s' only works on int", o); t = &ti; }
     else { if (!num(a) || !num(b)) die(e->line, "'%s' needs numbers, got %s and %s", o, tname(a), tname(b));
       if (!strcmp(o,"//") || !strcmp(o,"%")) { if (a != &ti || b != &ti) die(e->line, "'%s' only works on int", o); t = &ti; }
       else if (!strcmp(o,"/")) t = &tf; else t = (a == &tf || b == &tf) ? &tf : &ti; }
@@ -200,8 +209,8 @@ static void stmts(Node *s) {
     case S_WHILE: expect(s->a, &tb, "condition"); loops++; scoped(s->b); loops--; break;
     case S_FOR: case S_EACH: { Type *t = &ti;
       if (s->op == S_FOR) { expect(s->a, &ti, "loop start"); expect(s->c, &ti, "loop end"); if (s->d) expect(s->d, &ti, "loop step"); }
-      else { Type *l = check(s->a, 0); if (l->k != LIST) die(s->line, "'for in' needs a list"); t = l->elem; }
-      Sym *m = scope; depth++; s->sym = declare(s->s, t, 0, s->line); loops++; scoped(s->b); loops--; depth--; scope = m; break; }
+      else { Type *l = check(s->a, 0); if (l->k != LIST && l->k != MAP) die(s->line, "'for in' needs a list or map"); t = l->k == MAP ? l->key : s->c ? &ti : l->elem; }
+      Sym *m = scope; depth++; s->sym = declare(s->s, t, 0, s->line); if (s->op == S_EACH && s->c) s->c->sym = declare(s->c->s, s->a->type->elem, 0, s->line); loops++; scoped(s->b); loops--; depth--; scope = m; break; }
     case S_RETURN: if (cur < 0) die(s->line, "'return' outside a function");
       if (fns[cur].ret == &tv) { if (s->a) die(s->line, "this function returns nothing"); }
       else { if (!s->a) die(s->line, "must return %s", tname(fns[cur].ret)); expect(s->a, fns[cur].ret, "return value"); }
@@ -211,11 +220,19 @@ static void stmts(Node *s) {
     case S_EXPR: check(s->a, 0); break;
   }
 }
+static int breaks(Node *s) {
+  for (; s; s = s->next) { if (s->op == S_BREAK) return 1;
+    if (s->op == S_IF && (breaks(s->b) || breaks(s->c))) return 1;
+    if (s->op == S_TRY && (breaks(s->b) || breaks(s->c))) return 1;
+    if (s->op == S_MATCH) { if (breaks(s->c)) return 1; for (Node *c = s->b; c; c = c->next) if (breaks(c->b)) return 1; } }
+  return 0;
+}
 static int returns(Node *s) {
   for (; s; s = s->next) {
     if (s->op == S_RETURN || (s->op == S_IF && s->c && returns(s->b) && returns(s->c))) return 1;
     if (s->op == S_EXPR && s->a->op == E_CALL && s->a->user <= 0 && (!strcmp(s->a->s, "error") || !strcmp(s->a->s, "exit"))) return 1;
     if (s->op == S_TRY && returns(s->b) && returns(s->c)) return 1;
+    if (s->op == S_WHILE && s->a->op == E_BOOL && s->a->s[0] == 't' && !breaks(s->b)) return 1;
     if (s->op == S_MATCH) { int all = !s->fn || returns(s->c); for (Node *c = s->b; c; c = c->next) all = all && returns(c->b); if (all) return 1; } }
   return 0;
 }

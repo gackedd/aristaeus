@@ -37,7 +37,8 @@ static const Native natives[] = {
   {"find","ss",'i',0}, {"replace","sss",'s',0}, {"substring","sii",'s',0}, {"starts_with","ss",'b',0}, {"ends_with","ss",'b',0},
   {"sin","f",'f',0}, {"cos","f",'f',0}, {"atan2","ff",'f',0}, {"pow","ff",'f',0}, {"floor","f",'i',0}, {"ceil","f",'i',0}, {"round","f",'i',0},
   {"args","",'L',0}, {"env","s",'s',0}, {"exit","i",'v',0},
-  {"error","s",'v',0}, {"lerp","fff",'f',0}, {"parse_int","si",'i',0}, {"parse_float","sf",'f',0}, {"rgb","iii",'s',0},
+  {"error","s",'v',0}, {"ord","s",'i',0}, {"chr","i",'s',0}, {"list_dir","s",'L',0}, {"read_bytes","s",'I',0}, {"write_bytes","sI",'v',0}, {"input_ready","",'b',0},
+  {"mouse_right","",'b',1}, {"mouse_clicked","",'b',1}, {"mouse_wheel","",'f',1}, {"text_font","ssffis",'v',1}, {"lerp","fff",'f',0}, {"parse_int","si",'i',0}, {"parse_float","sf",'f',0}, {"rgb","iii",'s',0},
   {"line","ffffs",'v',1}, {"text_width","si",'i',1}, {"line3d","ffffffs",'v',1}, {"cylinder","ffffffs",'v',1}, {"model","sfffff",'v',1}, {"random","ii",'i',0},
   {"wait","f",'v',0}, {"clock_seconds","",'f',0},
   {"window","iis",'v',1}, {"running","",'b',1}, {"begin_frame","s",'v',1}, {"end_frame","",'v',1}, {"frame_time","",'f',1},
@@ -52,14 +53,15 @@ static int findnative(const char *s) { for (int i = 0; i < (int)(sizeof natives 
 
 /* ---------- types ---------- */
 typedef struct Type Type;
-struct Type { int k; Type *elem, *list, *map; char *name, *cname; int sid, nf; char *field[32]; Type *ft[32]; int tuple; };
+struct Type { int k; Type *elem, *list, *map; char *name, *cname; int sid, nf; char *field[32]; Type *ft[32]; int tuple; Type *key, *imap; };
 enum { VOID, INT, FLOAT, BOOL, STR, LIST, STRUCT, MAP, ENUM, FUNC, PARAM };
 #define MAXS 128
 static Type *structs[MAXS]; static int nstruct;
 static Type *findstruct(const char *s) { for (int i = 0; i < nstruct; i++) if (!strcmp(structs[i]->name, s)) return structs[i]; return 0; }
 static Type tv={VOID,0,0}, ti={INT,0,0}, tf={FLOAT,0,0}, tb={BOOL,0,0}, ts={STR,0,0};
 static Type *listof(Type *e) { if (!e->list) { e->list = mem(sizeof(Type)); e->list->k = LIST; e->list->elem = e; } return e->list; }
-static Type *mapof(Type *e) { if (!e->map) { e->map = mem(sizeof(Type)); e->map->k = MAP; e->map->elem = e; } return e->map; }
+static Type *mapof(Type *key, Type *e) { Type **slot = key->k == INT ? &e->imap : &e->map;
+  if (!*slot) { *slot = mem(sizeof(Type)); (*slot)->k = MAP; (*slot)->elem = e; (*slot)->key = key; } return *slot; }
 typedef struct { Type t; int n; Type *arg[16], *ret; } FnType;
 #define MAXFT 256
 static FnType *fts[MAXFT]; static int nft;
@@ -85,7 +87,7 @@ static const char *tname(Type *t) {
   if (t->k == FUNC) { FnType *f = (FnType*)t; Buf b = {0}; out(&b, "fn(");
     for (int i = 0; i < f->n; i++) out(&b, "%s%s", i ? ", " : "", tname(f->arg[i]));
     out(&b, ")"); if (f->ret->k != VOID) out(&b, " -> %s", tname(f->ret)); return b.s; }
-  if (t->k == MAP) { char *m = mem(strlen(tname(t->elem)) + 16); sprintf(m, "{string: %s}", tname(t->elem)); return m; }
+  if (t->k == MAP) { char *m = mem(strlen(tname(t->elem)) + 16); sprintf(m, "{%s: %s}", tname(t->key), tname(t->elem)); return m; }
   if (t->k != LIST) return n[t->k];
   char *s = mem(strlen(tname(t->elem)) + 3); sprintf(s, "[%s]", tname(t->elem)); return s;
 }

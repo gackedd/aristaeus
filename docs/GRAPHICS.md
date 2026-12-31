@@ -84,4 +84,9 @@ Any color can also be `"#rrggbb"`, `"#rrggbbaa"` (with transparency) or `rgb(r, 
 | `cylinder(x, y, z, top_radius, bottom_radius, height, color)` | from its base; top 0 makes a cone |
 | `model(path, x, y, z, scale, angle)` | draw a 3D model file (.obj, .glb), turned around y |
 
-There are still no lights, shadows or custom fonts.
+There are still no lights or shadows.
+
+## Fonts and mouse
+`text_font(path, text, x, y, size, color)` draws with a .ttf or .otf font.
+`mouse_clicked()` is true on the frame the left button goes down, `mouse_right()` while the
+right button is held, and `mouse_wheel()` gives the scroll amount.

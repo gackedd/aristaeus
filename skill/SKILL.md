@@ -41,3 +41,7 @@ and mouse through raylib. Without raylib or a screen you can still run `aris che
 that you have not seen the game running.
 
 It also has sprite rotation and animation, basic 3D and two-player networking: see `references/GRAPHICS.md`.
+
+Also in 0.8: print and `==` work on lists, maps and structs; maps may have `int` keys;
+`for k, v in map` and `for i, x in list`; `^` and bit operators. Still missing: closures,
+generic structs, enums with data, optional values, threads, JSON.

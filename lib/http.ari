@@ -1,0 +1,11 @@
+-- Web requests through the curl program:  import "lib/http.ari" as http
+-- Returns (curl's exit code, response body). The code is 0 when the request was made.
+fn get(url: string) -> (int, string)
+  let code, body = run("curl", ["-sSL", "--max-time", "30", "--", url])
+  return code, body
+end
+
+fn post(url: string, content_type: string, data: string) -> (int, string)
+  let code, body = run("curl", ["-sSL", "--max-time", "30", "-H", "Content-Type: " .. content_type, "--data-binary", data, "--", url])
+  return code, body
+end

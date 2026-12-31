@@ -82,12 +82,21 @@ static void lex(const char *name, int at, const char *alias) {
     if (interp && *p == '{') braces++; else if (interp && *p == '}') braces--;
     if (*p == '\n') { line++; p++; }
     else if (isspace((unsigned char)*p)) p++;
+    else if (!strncmp(p, "--[[", 4)) { const char *e = strstr(p + 4, "]]"); if (!e) die(line, "block comment is never closed");
+      for (; p < e; p++) if (*p == '\n') line++; p += 2; }
     else if (p[0]=='-' && p[1]=='-') { while (*p && *p != '\n') p++; }
-    else if (isdigit((unsigned char)*p)) {
-      int k = T_INT; while (isdigit((unsigned char)*p)) p++;
-      if (*p=='.' && isdigit((unsigned char)p[1])) { k = T_FLOAT; p++; while (isdigit((unsigned char)*p)) p++; }
+    else if (isdigit((unsigned char)*p)) {   /* 42  1_000  0xFF  2.5  1e6 */
+      int k = T_INT; Buf n = {0}; out(&n, "%s", "");
+      if (p[0]=='0' && (p[1]=='x' || p[1]=='X')) { unsigned long long v = 0; int d = 0; p += 2;
+        for (; isxdigit((unsigned char)*p) || *p=='_'; p++) { if (*p=='_') continue; if (v >> 59) die(line, "hex number is too big");
+          v = v * 16 + (isdigit((unsigned char)*p) ? *p - '0' : (tolower((unsigned char)*p) - 'a') + 10); d++; }
+        if (!d) die(line, "bad number"); out(&n, "%llu", v); }
+      else { while (isdigit((unsigned char)*p) || (*p=='_' && isdigit((unsigned char)p[1]))) { if (*p!='_') out(&n, "%c", *p); p++; }
+        if (*p=='.' && isdigit((unsigned char)p[1])) { k = T_FLOAT; out(&n, "%c", *p++); while (isdigit((unsigned char)*p)) out(&n, "%c", *p++); }
+        if ((*p=='e' || *p=='E') && (isdigit((unsigned char)p[1]) || ((p[1]=='+'||p[1]=='-') && isdigit((unsigned char)p[2])))) {
+          k = T_FLOAT; out(&n, "%c", *p++); out(&n, "%c", *p++); while (isdigit((unsigned char)*p)) out(&n, "%c", *p++); } }
       if (isalpha((unsigned char)*p) || *p=='_') die(line, "bad number");
-      addtok(k, s, p - s, line);
+      addtok(k, n.s, n.n, line);
     } else if (isalpha((unsigned char)*p) || *p=='_') {
       while (isalnum((unsigned char)*p) || *p=='_') p++;
       addtok(T_NAME, s, p - s, line);
@@ -112,9 +121,9 @@ static void lex(const char *name, int at, const char *alias) {
         lex(full.s, line, as);
       } else addtok(T_STR, b.s, b.n, line);
     } else {
-      static const char *two[] = {"..=","+=","-=","*=","/=","->","==","~=","<=",">=","//",".."};
-      int n = 0; for (int i = 0; i < 12 && !n; i++) if (!strncmp(p, two[i], strlen(two[i]))) n = strlen(two[i]);
-      if (!n && strchr("+-*/%<>=(),:[]{}.", *p)) n = 1;
+      static const char *two[] = {"..=","+=","-=","*=","/=","->","==","~=","<=",">=","//","..","<<",">>"};
+      int n = 0; for (int i = 0; i < 14 && !n; i++) if (!strncmp(p, two[i], strlen(two[i]))) n = strlen(two[i]);
+      if (!n && strchr("+-*/%<>=(),:[]{}.^&|~", *p)) n = 1;
       if (!n) die(line, "unexpected character '%c'", *p);
       addtok(T_PUNCT, p, n, line); p += n;
     }
