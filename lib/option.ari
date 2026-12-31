@@ -1,0 +1,14 @@
+-- Helpers for the built-in Option<T>:  import "lib/option.ari"
+fn or_else<T>(o: Option<T>, fallback: T) -> T
+  match o
+  case Option.Some(v) then return v
+  case Option.None then return fallback
+  end
+end
+
+fn is_some<T>(o: Option<T>) -> bool
+  match o
+  case Option.Some(_) then return true
+  case Option.None then return false
+  end
+end

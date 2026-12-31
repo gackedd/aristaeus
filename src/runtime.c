@@ -16,7 +16,7 @@ static void ari_roots(void);
 static int by_addr(const void*a,const void*b){const char*x=((const Obj*)a)->p,*y=((const Obj*)b)->p;return x<y?-1:x>y;}
 static void ari_mark(uintptr_t w){size_t lo=0,hi=nobj;while(lo<hi){size_t m=(lo+hi)/2;if((uintptr_t)objs[m].p<=w)lo=m+1;else hi=m;}
  if(!lo)return;Obj*o=&objs[lo-1];if(w<(uintptr_t)o->p+o->n&&!o->mark){o->mark=1;todo[ntodo++]=lo-1;}}
-__attribute__((noinline))static void ari_stack(void){char here;char*a=&here,*b=ari_bottom;if(a>b){char*t=a;a=b;b=t;}
+__attribute__((noinline,no_sanitize_address))static void ari_stack(void){char here;char*a=&here,*b=ari_bottom;if(a>b){char*t=a;a=b;b=t;}
  a=(char*)(((uintptr_t)a+7)&~(uintptr_t)7);for(;a+8<=b;a+=8){uintptr_t w;memcpy(&w,a,8);ari_mark(w);}}
 static const char*ari_last;
 static void ari_collect(void){ari_last=0;jmp_buf regs;setjmp(regs);qsort(objs,nobj,sizeof*objs,by_addr);ntodo=0;
@@ -104,10 +104,12 @@ static int net_server=-1,net_peer=-1;static char net_buf[65536];static size_t ne
 static void ari_net_setup(int fd){fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK);signal(SIGPIPE,SIG_IGN);}
 static void ari_net_drop(void){if(net_peer>=0)close(net_peer);net_peer=-1;net_len=0;}
 static void ari_net_accept(void){if(net_peer<0&&net_server>=0){net_peer=accept(net_server,0,0);if(net_peer>=0)ari_net_setup(net_peer);}}
-static void ari_net_host(long long port,int l){if(port<1||port>65535)ari_fail("bad port",l);if(net_server>=0)ari_fail("already hosting",l);
+static void ari_listen(long long port,unsigned long addr,int l){if(port<1||port>65535)ari_fail("bad port",l);if(net_server>=0)ari_fail("already hosting",l);
  net_server=socket(AF_INET,SOCK_STREAM,0);int yes=1;setsockopt(net_server,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
- struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);a.sin_addr.s_addr=htonl(INADDR_ANY);
+ struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);a.sin_addr.s_addr=htonl(addr);
  if(net_server<0||bind(net_server,(struct sockaddr*)&a,sizeof a)||listen(net_server,1))ari_fail("could not host on that port",l);ari_net_setup(net_server);}
+static void ari_net_host(long long port,int l){ari_listen(port,INADDR_LOOPBACK,l);}
+static void ari_net_host_public(long long port,int l){ari_listen(port,INADDR_ANY,l);}
 static _Bool ari_net_join(const char*host,long long port,int l){if(port<1||port>65535)ari_fail("bad port",l);ari_net_drop();
  struct addrinfo h={0},*r;h.ai_family=AF_INET;h.ai_socktype=SOCK_STREAM;char p[8];snprintf(p,8,"%lld",port);
  if(getaddrinfo(host,p,&h,&r))return 0;int fd=socket(r->ai_family,r->ai_socktype,r->ai_protocol);
@@ -119,7 +121,7 @@ static void ari_net_send(const char*s,int l){if(strchr(s,'\n'))ari_fail("a messa
 static const char*ari_net_receive(int l){ari_net_accept();
  if(net_peer>=0&&net_len<sizeof net_buf){ssize_t k=recv(net_peer,net_buf+net_len,sizeof net_buf-net_len,0);
   if(k>0)net_len+=k;else if(k==0||(errno!=EAGAIN&&errno!=EWOULDBLOCK)){if(!memchr(net_buf,'\n',net_len))ari_net_drop();}}
- char*e=memchr(net_buf,'\n',net_len);if(!e){if(net_len==sizeof net_buf)ari_fail("message too long",l);return "";}
+ char*e=memchr(net_buf,'\n',net_len);if(!e){if(net_len==sizeof net_buf)ari_net_drop();(void)l;return "";}   /* an oversized message drops that peer, not the program */
  size_t n=e-net_buf;const char*m=ari_dup(net_buf,n);net_len-=n+1;memmove(net_buf,e+1,net_len);return m;}
 static void ari_wait(double s,int l){(void)l;if(s>0){struct timespec t={(time_t)s,(long)((s-(time_t)s)*1e9)};nanosleep(&t,0);}}
 

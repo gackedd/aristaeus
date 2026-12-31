@@ -26,9 +26,16 @@ static char *ident(void) {
   if (toks[pos].kind != T_NAME || reserved(PEEK)) die(LINE, "expected a new name but found '%s' (it may be reserved)", PEEK);
   return toks[pos++].s;
 }
-static Type *tparams[4]; static int ntparams;   /* names in scope inside fn name<T>(...) */
+static Type *instantiate(int g, Type **args);
+static char *tpn[4]; static Type *tpt[4]; static int ntparams;   /* type names in scope inside <T> */
+static int half, nest;   /* half: one '>' of a '>>' already used */
+#define DEEPER() do { if (++nest > 400) die(LINE, "code is nested too deeply"); } while (0)
+static Type *ptype(void);
+static void close_angle(void) {
+  if (is(">>")) { if (half) { half = 0; pos++; } else half = 1; return; }
+  need(">"); }
 static Type *ptype(void) {
-  for (int i = 0; i < ntparams; i++) if (eat(tparams[i]->name)) return tparams[i];
+  for (int i = 0; i < ntparams; i++) if (eat(tpn[i])) return tpt[i];
   if (eat("fn")) { Type *a[16], *r = &tv; int n = 0; need("(");
     while (!eat(")")) { if (n >= 16) die(LINE, "too many parameters"); a[n++] = ptype(); if (!is(")")) need(","); }
     if (eat("->")) r = ptype(); return fntype(n, a, r); }
@@ -41,12 +48,48 @@ static Type *ptype(void) {
   if (eat("bool")) return &tb;
   if (eat("string")) return &ts;
   Type *u = findstruct(PEEK); if (u) { pos++; return u; }
+  int g = findgen(PEEK);
+  if (g >= 0) { pos++; need("<"); Type *a[4]; int n = 0; DEEPER(); do { if (n >= gens[g].ntp) die(LINE, "too many type arguments"); a[n++] = ptype(); } while (eat(",")); close_angle(); nest--;
+    if (n != gens[g].ntp) die(LINE, "%s needs %d type argument(s)", gens[g].name, gens[g].ntp); return instantiate(g, a); }
   die(LINE, "unknown type '%s'", PEEK); return 0;
 }
 #define MAXL 256
 typedef struct { int n, line, at; char *pn[16]; Type *pt[16], *ret; Node *body, *ref; } Lambda;
 static Lambda lambdas[MAXL]; static int nlambda, nglobals_seen;
 static Node *block(void);
+static void struct_body(Type *u) {
+  int line = LINE;
+  while (!eat("end")) { char *name = ident(); need(":");
+    for (int i = 0; i < u->nf; i++) if (!strcmp(u->field[i], name)) die(LINE, "field '%s' is repeated", name);
+    if (u->nf >= 32) die(LINE, "too many fields"); u->field[u->nf] = name; u->ft[u->nf++] = ptype(); eat(","); }
+  if (!u->nf) die(line, "a struct needs at least one field"); }
+static void enum_body(Type *u) {
+  int line = LINE;
+  while (!eat("end")) { char *name = ident(); int v = u->nf;
+    for (int i = 0; i < v; i++) if (!strcmp(u->field[i], name)) die(LINE, "'%s' is repeated", name);
+    if (v >= 32) die(LINE, "too many values"); u->field[u->nf++] = name;
+    if (eat("(")) { u->vt[v] = mem(8 * sizeof(Type*)); do { if (u->vn[v] >= 8) die(LINE, "too many values in one case"); u->vt[v][u->vn[v]++] = ptype(); } while (eat(",")); need(")"); }
+    eat(","); }
+  if (!u->nf) die(line, "an enum needs at least one value"); }
+static Type *newtype(int kind, char *name, int boxed) {
+  if (nstruct >= MAXS) die(LINE, "too many types");
+  Type *u = mem(sizeof *u); u->k = kind; u->name = name; u->sid = nstruct; u->boxed = boxed;
+  u->cname = mem(32); snprintf(u->cname, 32, "struct S%d*", nstruct); return structs[nstruct++] = u; }
+/* one real type for each set of type arguments, made by reading the declaration again */
+static Type *instantiate(int g, Type **args) {
+  Gen *d = &gens[g];
+  for (int i = 0; i < nstruct; i++) if (structs[i]->base == g + 1 && !memcmp(structs[i]->targs, args, d->ntp * sizeof *args)) return structs[i];
+  Buf name = {0}; out(&name, "%s<", d->name); for (int i = 0; i < d->ntp; i++) out(&name, "%s%s", i ? ", " : "", tname(args[i])); out(&name, ">");
+  Type *u = newtype(d->kind, name.s, d->boxed); u->base = g + 1; u->ntargs = d->ntp; memcpy(u->targs, args, d->ntp * sizeof *args);
+  char *on[4]; Type *ot[4]; int n = ntparams, at = pos, h = half; memcpy(on, tpn, sizeof on); memcpy(ot, tpt, sizeof ot);
+  for (int i = 0; i < d->ntp; i++) { tpn[i] = d->tp[i]; tpt[i] = args[i]; } ntparams = d->ntp; pos = d->body; half = 0;
+  DEEPER(); if (d->kind == STRUCT) struct_body(u); else enum_body(u); nest--;
+  memcpy(tpn, on, sizeof on); memcpy(tpt, ot, sizeof ot); ntparams = n; pos = at; half = h; return u; }
+static Type *template_of(int g) {   /* the declaration with its own type names left open */
+  Type *p[4]; for (int i = 0; i < gens[g].ntp; i++) { static Type *made[MAXGEN][4];
+    if (!made[g][i]) { made[g][i] = mem(sizeof(Type)); made[g][i]->k = PARAM; made[g][i]->name = gens[g].tp[i]; made[g][i]->sid = i; }
+    p[i] = made[g][i]; }
+  return instantiate(g, p); }
 static Node *expr(int level);
 static Node *exprlist(const char *close) {
   Node head = {0}, *t = &head;
@@ -71,10 +114,9 @@ static Node *primary(void) {
     while (!eat(")")) { if (f->n >= 16) die(LINE, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n++] = ptype(); if (!is(")")) need(","); }
     if (eat("->")) f->ret = ptype(); f->body = block(); need("end");
     n = node(E_LAMBDA, t.line); n->fn = id; f->ref = n; }
-  else if (t.kind == T_NAME && findstruct(t.s) && findstruct(t.s)->k == ENUM && !strcmp(toks[pos+1].s, ".")) {
-    pos += 2; Type *u = findstruct(t.s); n = node(E_ENUM, t.line); n->decl = u; n->s = toks[pos++].s;
-    while (n->fn < u->nf && strcmp(u->field[n->fn], n->s)) n->fn++;
-    if (n->fn == u->nf) die(t.line, "%s has no value '%s'", u->name, n->s); }
+  else if (t.kind == T_NAME && !strcmp(toks[pos+1].s, ".") && ((findstruct(t.s) && findstruct(t.s)->k == ENUM) || (findgen(t.s) >= 0 && gens[findgen(t.s)].kind == ENUM))) {
+    pos += 2; n = node(E_ENUM, t.line); n->decl = findstruct(t.s); n->d = node(0, t.line); n->d->s = t.s; n->s = toks[pos++].s;
+    if (is("(") && toks[pos].line == toks[pos-1].line) { pos++; n->user = 1; n->a = exprlist(")"); } }
   else if (eat("[")) { n = node(E_LIST, t.line); n->a = exprlist("]"); }
   else if (eat("{")) { n = node(E_MAP, t.line); Node h = {0}, *q = &h;
     while (!eat("}")) { q = q->next = expr(1); need(":"); q = q->next = expr(1); if (!is("}")) need(","); }
@@ -94,12 +136,12 @@ static Node *primary(void) {
   return n;
 }
 static Node *expr(int level) {
-  Node *left = primary(); int p;
+  DEEPER(); Node *left = primary(); int p;
   while ((p = prec()) >= level && p) {
     Node *n = node(E_BIN, LINE); n->s = toks[pos++].s; n->a = left;
     n->b = expr(!strcmp(n->s, "..") || !strcmp(n->s, "^") ? p : p + 1); left = n;
   }
-  return left;
+  nest--; return left;
 }
 static Node *stmt(void);
 static Node *block(void) {
@@ -113,7 +155,9 @@ static Node *ifrest(int line) {
   if (eat("else")) n->c = block();
   need("end"); return n;
 }
-static Node *stmt(void) {
+static Node *stmt_inner(void);
+static Node *stmt(void) { DEEPER(); Node *n = stmt_inner(); nest--; return n; }
+static Node *stmt_inner(void) {
   int line = LINE; Node *n;
   if (is("let") || is("var")) { n = node(S_LET, line); n->fn = is("var"); pos++; n->s = ident();
     if (is(",")) {   /* let a, b = f()  becomes a hidden value and one let per name */

@@ -5,7 +5,7 @@ static int spawn(char *const argv[]) {
 }
 int main(int argc, char **argv) {
   const char *cmd = 0, *o = 0; char *rest[64] = {0}; int nrest = 0;
-  if (argc == 2 && !strcmp(argv[1], "version")) { puts("Aristaeus 0.8.0"); return 0; }
+  if (argc == 2 && !strcmp(argv[1], "version")) { puts("Aristaeus 0.9.0"); return 0; }
   if (argc == 3 && !strcmp(argv[1], "new")) return new_project(argv[2]);
   if (argc == 2 && !strcmp(argv[1], "install")) return install("aris.deps", 0);
   if ((argc == 4 || argc == 5) && !strcmp(argv[1], "add")) return add(argv[2], argv[3], argc == 5 ? argv[4] : 0);

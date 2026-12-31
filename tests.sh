@@ -121,6 +121,27 @@ unset ARIS_GC_STRESS
 # web library, checked with a local file so no network is needed
 printf 'served' > "$T/page"; cp lib/http.ari "$T/http.ari"
 if command -v curl >/dev/null 2>&1; then t '0 served' "import \"http.ari\" as http\\nlet c, b = http.get(\"file://$T/page\")\\nprint(c, b)"; fi
+# enums with data, generic types, Option
+t 'Circle(2.0) 12 Empty false true' 'enum S Circle(float), Rect(int, int), Empty end\nfn area(s: S) -> int\n match s\n case S.Circle(_) then return 0\n case S.Rect(w, h) then return w * h\n case S.Empty then return -1\n end\nend\nprint(S.Circle(2), area(S.Rect(3, 4)), S.Empty, S.Rect(1, 2) == S.Rect(1, 3), S.Empty == S.Empty)'
+t 'Some(5) None 5 0 [Some("a"), None]' 'fn first<T>(xs: [T]) -> Option<T>\n if len(xs) == 0 then return Option.None end\n return Option.Some(xs[1])\nend\nfn or0(o: Option<int>) -> int\n match o\n case Option.Some(v) then return v\n case Option.None then return 0\n end\nend\nlet e: [int] = []\nlet xs: [Option<string>] = [Option.Some("a"), Option.None]\nprint(first([5]), first(e), or0(first([5])), or0(first(e)), xs)'
+t '3 2 Stack<int>(items: [1, 2]) b' 'struct Stack<T> items: [T] end\nfn add<T>(s: Stack<T>, v: T) push(s.items, v) end\nfn top<T>(s: Stack<T>) -> T return s.items[len(s.items)] end\nlet a: Stack<int> = Stack([])\nadd(a, 1)\nadd(a, 2)\nlet b = Stack(["b"])\nprint(top(a) + 1, len(a.items), a, top(b))'
+t '3' 'struct Node<T>\n value: T\n next: Option<Node<T>>\nend\nfn count<T>(n: Node<T>) -> int\n match n.next\n case Option.Some(m) then return 1 + count(m)\n case Option.None then return 1\n end\nend\nlet c: Node<int> = Node(3, Option.None)\nprint(count(Node(1, Option.Some(Node(2, Option.Some(c))))))'
+t '1 x' 'struct Pair<A, B> a: A\n b: B end\nlet p: Option<Option<Pair<int, string>>> = Option.Some(Option.Some(Pair(1, "x")))\nmatch p\ncase Option.Some(q) then\n match q case Option.Some(r) then print(r.a, r.b) case Option.None then end\ncase Option.None then end'
+t "can't tell what type" 'let x = Option.None'
+t 'holds 2 value' 'enum E P(int, int) end\nmatch E.P(1, 2) case E.P(a) then end'
+t 'value must be int' 'enum E P(int) end\nlet e = E.P("a")'
+t 'nested too deeply' "print($(printf '(%.0s' $(seq 1 600))1)"
+# JSON
+cp lib/json.ari "$T/json.ari"
+t '{"a":[1,true,null,"x\ny"]} é bad' 'import "json.ari" as json\nprint(json.stringify(json.parse("{ \\"a\\" : [1, true, null, \\"x\\\\ny\\"] }")))\nmatch json.parse("\\"\\\\u00e9\\"")\ncase json.Value.Text(s) then print(s)\ncase json.Value.Null, json.Value.Bool, json.Value.Num, json.Value.List, json.Value.Object then end\ntry let v = json.parse("[1,") catch e print(substring(e, 1, 3)) end'
+# a hostile oversized message drops the connection instead of crashing the host
+# every complete Aristaeus example in the docs must compile
+awk -v d="$T" '/^```lua$/{n++; f=sprintf("%s/doc%d.ari", d, n); on=1; next} /^```$/{on=0} on{print > f}' docs/*.md
+mkdir -p "$T/lib" && cp lib/json.ari "$T/lib/"
+for f in "$T"/doc*.ari; do [ -f "$f" ] || continue
+  sed 's|"../lib/|"lib/|' "$f" > "$T/d.ari"
+  if ./aris check "$T/d.ari" >/dev/null 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL doc example: $(./aris check "$T/d.ari" 2>&1)"; head -5 "$f"; fi
+done
 # two players: a host in the background and a second program that joins it
 cat > "$T/host.ari" <<'ARI'
 net_host(47123)

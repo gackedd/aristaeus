@@ -1,47 +1,32 @@
 ---
 name: aristaeus
-description: Write, run, debug and explain programs in Aristaeus, the user's own typed, Luau-style language (.ari files). Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
+description: Write, run, debug and explain programs in Aristaeus 0.9, the user's own typed, Luau-style language (.ari files). Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
 ---
 
-# Aristaeus
+# Aristaeus 0.9
 
-Aristaeus is new, so do not guess its syntax from Lua or Luau. Read
-`references/LANGUAGE.md` before writing any code.
+A general-purpose language: command line apps, files, JSON, web requests through curl,
+networking, and 2D and 3D games through raylib.
 
-Differences that catch people out:
-- Parameters and return values need types: `fn f(a: int) -> int`.
-- `let` can't be reassigned; use `var`.
-- Lists start at 1. There is no nil. `x.f(a)` means `f(x, a)`.
-- `/` always gives a float; `//` and `%` are int only.
-- Join strings with `..`, or interpolate with backticks: `` `hi {name}` ``.
-- Aristaeus is general purpose: command line tools, file processing, networking and games.
+Do not guess the syntax from Lua or Luau. Before writing code, read `references/LANGUAGE.md`,
+plus `STDLIB.md` for built-ins and `GRAPHICS.md` for games. These files and `compiler/` are the
+truth for this version. If something else you have been told disagrees, check the source.
 
-Also available: `try ... catch e ... end` with `error()`, `enum` and `match`, `fn` values,
-generic functions `fn f<T>()`. There are no closures, classes or nil. Read the reference for each.
-
-Use `import "file.ari" as name` in multi-file programs, and `-> (int, int)` with
-`let a, b = f()` to return several values.
+Quick facts:
+- Has: structs, enums with data, `match`, generics, `Option<T>`, lists, maps, `try`/`catch`,
+  function values, modules (`import "x.ari" as x`), 3D shapes and model files.
+- Lacks: closures, classes, nil, threads, lighting and shadows.
+- Lists start at 1. `let` can't be reassigned. Function signatures need types.
 
 ## Test what you write
-If you can run code, copy `compiler/` to a writable folder and build it:
+Copy `compiler/` to a writable folder, then:
 
     sh build.sh
     ./aris check program.ari --json
     ./aris run program.ari
 
-Fix every error before giving the user the program. If you can't run code, say
-that the program is untested.
+If you can't run code, say the program is untested. You can't see a game window, so say
+graphics are unverified.
 
-When changing the compiler, edit `compiler/src/`, rebuild, run `sh tests.sh` in `compiler/`, add a test, test with a program that
-uses the change, and tell the user which files to replace in their own copy.
-
-## Games and graphics
-Read `references/GRAPHICS.md`. Aristaeus has windows, shapes, text, images, sound, keyboard
-and mouse through raylib. Without raylib or a screen you can still run `aris check`, but say
-that you have not seen the game running.
-
-It also has sprite rotation and animation, basic 3D and two-player networking: see `references/GRAPHICS.md`.
-
-Also in 0.8: print and `==` work on lists, maps and structs; maps may have `int` keys;
-`for k, v in map` and `for i, x in list`; `^` and bit operators. Still missing: closures,
-generic structs, enums with data, optional values, threads, JSON.
+When changing the compiler, edit `compiler/src/`, add a test to `tests.sh`, run `sh tests.sh`,
+and tell the user which files to replace.

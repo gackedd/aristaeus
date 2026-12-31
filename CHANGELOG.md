@@ -1,4 +1,8 @@
 # Changelog
+## 0.9.0
+Enums with data, generic structs and enums, built-in Option<T>, JSON library. Docs rewritten.
+**Breaking:** `net_host` now accepts this computer only; use `net_host_public` for other machines.
+Oversized network messages drop the connection. Deeply nested source is rejected.
 ## 0.8.0
 Printing and == for lists, maps, structs and tuples; int map keys; for k, v and for i, item;
 ^, bit operators, hex, 1e6, block comments; while true counts as returning; insert, remove_at,

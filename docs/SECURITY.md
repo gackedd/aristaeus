@@ -1,0 +1,28 @@
+# Security
+
+Aristaeus is young and has had no independent security audit. Don't use it to guard anything important.
+
+## What a program can do
+There is no sandbox. A program, including a package you import, can read and write any file you
+can, run other programs and open connections. Only run code you trust.
+
+## Networking
+- `net_host(port)` accepts connections from this computer only.
+- `net_host_public(port)` accepts them from any machine that can reach yours.
+- No authentication and no encryption. Anyone who connects first becomes the peer.
+  Treat every received message as untrusted, and never send secrets.
+- A message over 64 KB drops the connection.
+
+## Memory safety
+Indexes are bounds-checked, integer arithmetic is overflow-checked and memory is managed by a
+garbage collector. The collector is conservative and hand-written, so a bug there could corrupt
+memory. The test suite, including tests that collect on every allocation, passes under
+AddressSanitizer and UndefinedBehaviorSanitizer, and a mutation run of 34,884 broken programs
+found no compiler crash. That lowers the risk; it does not prove there are no bugs.
+
+## Limits
+Recursion stops at 50,000 calls, though very large functions could exhaust the stack earlier.
+Very long chains of operators in one expression are not limited. Memory use is not capped.
+
+## Reporting
+Open a private security advisory on GitHub (Security tab), not a public issue.

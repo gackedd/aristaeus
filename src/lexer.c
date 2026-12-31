@@ -27,14 +27,15 @@ static void namespace(int from, int file, const char *alias) {
       for (int j = i + 2; global && j + 1 < ntok && TOK(j,","); j += 2) own[n++] = toks[j+1].s; } }
   modsyms = realloc(modsyms, (nmodsyms + n + 1) * sizeof *modsyms);
   for (int i = 0; i < n; i++) modsyms[nmodsyms++] = dotted(alias, own[i]);
-  int in_struct = 0, in_enum = 0;
+  int in_struct = 0, in_enum = 0, parens = 0;   /* inside an enum, only names in (...) are types */
   for (int i = from; i < ntok; i++) { if (!MINE(i)) continue;
     if (TOK(i,"struct")) in_struct = 1; if (TOK(i,"enum")) in_enum = 1;
     if (TOK(i,"end")) { in_struct = in_enum = 0; continue; }
+    if (in_enum) parens += TOK(i,"(") - TOK(i,")");
     if (toks[i].kind != T_NAME) continue;
     int dot = i > from && TOK(i-1,"."), called = i + 1 < ntok && TOK(i+1,"(");
     if ((in_struct && i + 1 < ntok && TOK(i+1,":")) || (dot && !called)) continue;
-    if (in_enum && !(i > from && TOK(i-1,"enum"))) continue;
+    if (in_enum && !parens && !(i > from && TOK(i-1,"enum"))) continue;
     for (int k = 0; k < n; k++) if (!strcmp(own[k], toks[i].s)) { toks[i].s = dotted(alias, own[k]); break; } }
   #undef MINE
   #undef TOK

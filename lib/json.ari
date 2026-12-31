@@ -1,0 +1,167 @@
+-- JSON reading and writing:  import "lib/json.ari" as json
+enum Value
+  Null
+  Bool(bool)
+  Num(float)
+  Text(string)
+  List([Value])
+  Object({string: Value})
+end
+
+struct Reader
+  text: string
+  at: int
+  depth: int
+end
+
+fn peek(r: Reader) -> string
+  while r.at <= len(r.text) and contains(" \t\r\n", r.text[r.at]) do r.at += 1 end
+  if r.at > len(r.text) then return "" end
+  return r.text[r.at]
+end
+
+fn take(r: Reader, wanted: string)
+  if peek(r) ~= wanted then error(`bad JSON: expected {wanted} at position {r.at}`) end
+  r.at += 1
+end
+
+fn hex4(r: Reader) -> int
+  var n = 0
+  for i = 1, 4 do
+    if r.at > len(r.text) then error("bad JSON: short \\u escape") end
+    let d = find("0123456789abcdef", lower(r.text[r.at]))
+    if d == 0 then error("bad JSON: bad \\u escape") end
+    n = n * 16 + d - 1
+    r.at += 1
+  end
+  return n
+end
+
+fn utf8(n: int) -> string
+  if n == 0 then error("bad JSON: a zero character is not supported") end
+  if n < 128 then return chr(n) end
+  if n < 2048 then return chr(192 + n // 64) .. chr(128 + n % 64) end
+  if n < 65536 then return chr(224 + n // 4096) .. chr(128 + n // 64 % 64) .. chr(128 + n % 64) end
+  return chr(240 + n // 262144) .. chr(128 + n // 4096 % 64) .. chr(128 + n // 64 % 64) .. chr(128 + n % 64)
+end
+
+fn read_text(r: Reader) -> string
+  take(r, "\"")
+  var parts: [string] = []
+  while true do
+    if r.at > len(r.text) then error("bad JSON: text never ends") end
+    let c = r.text[r.at]
+    r.at += 1
+    if c == "\"" then return join(parts, "") end
+    if c ~= "\\" then
+      push(parts, c)
+      continue
+    end
+    if r.at > len(r.text) then error("bad JSON: text never ends") end
+    let e = r.text[r.at]
+    r.at += 1
+    if e == "n" then push(parts, "\n")
+    elseif e == "t" then push(parts, "\t")
+    elseif e == "r" then push(parts, "\r")
+    elseif e == "b" then push(parts, chr(8))
+    elseif e == "f" then push(parts, chr(12))
+    elseif e == "\"" or e == "\\" or e == "/" then push(parts, e)
+    elseif e == "u" then
+      var n = hex4(r)
+      if n >= 55296 and n < 56320 and r.at + 1 <= len(r.text) and r.text[r.at] == "\\" then
+        r.at += 2
+        n = 65536 + (n - 55296) * 1024 + (hex4(r) - 56320)
+      end
+      push(parts, utf8(n))
+    else error("bad JSON: unknown escape")
+    end
+  end
+end
+
+fn read_value(r: Reader) -> Value
+  r.depth += 1
+  if r.depth > 200 then error("bad JSON: nested too deeply") end
+  let c = peek(r)
+  var result = Value.Null
+  if c == "\"" then
+    result = Value.Text(read_text(r))
+  elseif c == "[" then
+    r.at += 1
+    var items: [Value] = []
+    while peek(r) ~= "]" do
+      if len(items) > 0 then take(r, ",") end
+      push(items, read_value(r))
+    end
+    r.at += 1
+    result = Value.List(items)
+  elseif c == "{" then
+    r.at += 1
+    var fields: {string: Value} = {}
+    var first = true
+    while peek(r) ~= "}" do
+      if not first then take(r, ",") end
+      first = false
+      let key = read_text(r)
+      take(r, ":")
+      fields[key] = read_value(r)
+    end
+    r.at += 1
+    result = Value.Object(fields)
+  else
+    let start = r.at
+    while r.at <= len(r.text) and contains("+-.0123456789aeflnrstuE", r.text[r.at]) do r.at += 1 end
+    let word = substring(r.text, start, r.at - 1)
+    if word == "true" then result = Value.Bool(true)
+    elseif word == "false" then result = Value.Bool(false)
+    elseif word ~= "null" then
+      let n = parse_float(word, 0.0)
+      if word == "" or n ~= parse_float(word, 1.0) or n - n ~= 0.0 then error(`bad JSON at position {start}`) end
+      result = Value.Num(n)
+    end
+  end
+  r.depth -= 1
+  return result
+end
+
+-- Raises an error (catch it with try) if the text is not valid JSON.
+fn parse(text: string) -> Value
+  let r = Reader(text, 1, 0)
+  let v = read_value(r)
+  if peek(r) ~= "" then error(`bad JSON: unexpected text at position {r.at}`) end
+  return v
+end
+
+fn quote(s: string) -> string
+  var parts = ["\""]
+  for i = 1, len(s) do
+    let c = s[i]
+    if c == "\"" or c == "\\" then push(parts, "\\" .. c)
+    elseif c == "\n" then push(parts, "\\n")
+    elseif c == "\t" then push(parts, "\\t")
+    elseif c == "\r" then push(parts, "\\r")
+    elseif ord(c) < 32 then push(parts, "\\u00" .. substring("0123456789abcdef", ord(c) // 16 + 1, ord(c) // 16 + 1) .. substring("0123456789abcdef", ord(c) % 16 + 1, ord(c) % 16 + 1))
+    else push(parts, c)
+    end
+  end
+  push(parts, "\"")
+  return join(parts, "")
+end
+
+fn stringify(v: Value) -> string
+  match v
+  case Value.Null then return "null"
+  case Value.Bool(b) then return str(b)
+  case Value.Num(n) then
+    if abs(n) < 1e15 and to_float(floor(n)) == n then return str(floor(n)) end
+    return str(n)
+  case Value.Text(s) then return quote(s)
+  case Value.List(items) then
+    var parts: [string] = []
+    for item in items do push(parts, stringify(item)) end
+    return "[" .. join(parts, ",") .. "]"
+  case Value.Object(fields) then
+    var parts: [string] = []
+    for k, item in fields do push(parts, quote(k) .. ":" .. stringify(item)) end
+    return "{" .. join(parts, ",") .. "}"
+  end
+end

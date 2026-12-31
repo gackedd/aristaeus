@@ -19,7 +19,11 @@ static int show_fn(Type *t) {
   else if (t == &tf) out(&b, "sb(s,s_f(v));");
   else if (t == &tb) out(&b, "sb(s,s_b(v));");
   else if (t == &ts) out(&b, "if(d){sb(s,\"\\\"\");sb(s,v);sb(s,\"\\\"\");}else sb(s,v);");
-  else if (t->k == ENUM) out(&b, "sb(s,enum%d[v]);", t->sid);
+  else if (t->k == ENUM && !t->boxed) out(&b, "sb(s,enum%d[v]);", t->sid);
+  else if (t->k == ENUM) { out(&b, "if(d>12){sb(s,\"...\");return;}sb(s,enum%d[v->tag]);", t->sid);
+    for (int v = 0; v < t->nf; v++) if (t->vn[v]) { out(&b, "if(v->tag==%d){sb(s,\"(\");", v);
+      for (int k = 0; k < t->vn[v]; k++) { int e = show_fn(t->vt[v][k]); if (k) out(&b, "sb(s,\", \");"); out(&b, "show%d(s,v->a%d_%d,d+1);", e, v, k); }
+      out(&b, "sb(s,\")\");}"); } }
   else if (t->k == FUNC) out(&b, "sb(s,\"<fn>\");");
   else { out(&b, "if(d>12){sb(s,\"...\");return;}\n");
     if (t->k == LIST) { int e = show_fn(t->elem); out(&b, "sb(s,\"[\");for(long long i=0;i<v->len;i++){if(i)sb(s,\", \");show%d(s,((%s*)v->data)[i],d+1);}sb(s,\"]\");", e, ctype(t->elem)); }
@@ -36,7 +40,10 @@ static int eq_fn(Type *t) {
   out(&HP, "static _Bool eq%d(%s,%s,int);\n", id, ctype(t), ctype(t));
   out(&b, "static _Bool eq%d(%s a,%s c,int d){\n", id, ctype(t), ctype(t));
   if (t == &ts) out(&b, "return !strcmp(a,c);");
-  else if (t->k == FUNC || t->k < LIST || t->k == ENUM) out(&b, "return a==c;");
+  else if (t->k == FUNC || t->k < LIST || (t->k == ENUM && !t->boxed)) out(&b, "return a==c;");
+  else if (t->k == ENUM) { out(&b, "if(a==c)return 1;if(d>1000)ari_fail(\"values are nested too deeply to compare\",0);if(a->tag!=c->tag)return 0;");
+    for (int v = 0; v < t->nf; v++) for (int k = 0; k < t->vn[v]; k++) { int e = eq_fn(t->vt[v][k]); out(&b, "if(a->tag==%d&&!eq%d(a->a%d_%d,c->a%d_%d,d+1))return 0;", v, e, v, k, v, k); }
+    out(&b, "return 1;"); }
   else { out(&b, "if(a==c)return 1;if(d>1000)ari_fail(\"values are nested too deeply to compare\",0);\n");
     if (t->k == LIST) { int e = eq_fn(t->elem); out(&b, "if(a->len!=c->len)return 0;for(long long i=0;i<a->len;i++)if(!eq%d(((%s*)a->data)[i],((%s*)c->data)[i],d+1))return 0;", e, ctype(t->elem), ctype(t->elem)); }
     else if (t->k == MAP) { int e = eq_fn(t->elem); out(&b, "if(a->keys->len!=c->keys->len)return 0;for(long long i=0;i<a->keys->len;i++){long long j=ari_find(c,ARI_K(((%s*)a->keys->data)[i]));if(j<0||!eq%d(((%s*)a->vals->data)[i],((%s*)c->vals->data)[j],d+1))return 0;}", ctype(t->key), e, ctype(t->elem), ctype(t->elem)); }
@@ -50,7 +57,7 @@ static char *temp(Type *t) { char *n = fmt("t%d", ++ntmp); out(&C, "%s %s;\n", c
 static char *conv(Node *e, Type *to) { char *v = gen(e); return to == &tf && e->type == &ti ? fmt("(double)%s", v) : v; }
 static char *gen_user(Node *e) {   /* a struct constructor or one of the program's own functions */
   Node *x = e->a; char *v[16], *r; const char *o = e->s; int l = e->line; (void)l;
-    Type *u = findstruct(o);
+    Type *u = findgen(o) >= 0 && findfn(o) < 0 ? e->type : findstruct(o);
     if (u && u->k == STRUCT) { char *w[32]; int k = 0; for (; x; x = x->next, k++) w[k] = conv(x, u->ft[k]);
       r = temp(u); out(&C, "%s=ari_gc(sizeof(*%s));\n", r, r); for (int i = 0; i < k; i++) out(&C, "%s->m%d=%s;\n", r, i, w[i]); return r; }
     Fn *f = &fns[e->fn]; int n = 0; for (; x; x = x->next, n++) v[n] = conv(x, f->pt[n]);
@@ -74,7 +81,9 @@ static char *gen(Node *e) {
     else if (e->a->type == &ts) out(&C, "%s=ari_char(%s,%s,%d);\n", r, a, b, l);
     else out(&C, "%s=*(%s*)ari_at(%s,%s,%d);\n", r, ctype(e->type), a, b, l);
     return r;
-  case E_ENUM: r = temp(e->type); out(&C, "%s=%d;\n", r, e->fn); return r;
+  case E_ENUM: { r = temp(e->type); if (!e->type->boxed) { out(&C, "%s=%d;\n", r, e->fn); return r; }
+    out(&C, "%s=ari_gc(sizeof(*%s));%s->tag=%d;\n", r, r, r, e->fn); int k = 0;
+    for (Node *x = e->a; x; x = x->next, k++) { a = conv(x, e->type->vt[e->fn][k]); out(&C, "%s->a%d_%d=%s;\n", r, e->fn, k, a); } return r; }
   case E_FNREF: r = temp(e->type); out(&C, "%s=f%d;\n", r, e->fn); return r;
   case E_LAMBDA: r = temp(e->type); out(&C, "%s=f%d;\n", r, e->d->fn); return r;
   case E_TUPLE: { r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));\n", r, r); int k = 0;
@@ -169,10 +178,14 @@ static void body(Node *s) {
       out(&C, "ari_top=h%d.prev;\n}else{\nari_top=h%d.prev;depth=h%d.depth;\nconst char*%s v%d=ari_err;\n", k,k,k, vol(), s->sym->id);
       body(s->c); out(&C, "}}\n"); break; }
     case S_MATCH: { char *m = gen(s->a); char *done = temp(&tb); out(&C, "%s=0;\n", done);
+      Type *mt = s->a->type;
       for (Node *c = s->b; c; c = c->next) { char *hit = temp(&tb); out(&C, "%s=0;\n", hit);
-        for (Node *v = c->a; v; v = v->next) { char *x = gen(v);
-          if (s->a->type == &ts) out(&C, "%s|=!strcmp(%s,%s);\n", hit, m, x); else out(&C, "%s|=%s==%s;\n", hit, m, x); }
-        out(&C, "if(!%s&&%s){\n%s=1;\n", done, hit, done); body(c->b); out(&C, "}\n"); }
+        for (Node *v = c->a; v; v = v->next) {
+          if (mt->k == ENUM) { out(&C, "%s|=%s%s==%d;\n", hit, m, mt->boxed ? "->tag" : "", v->fn); continue; }
+          char *x = gen(v); if (mt == &ts) out(&C, "%s|=!strcmp(%s,%s);\n", hit, m, x); else out(&C, "%s|=%s==%s;\n", hit, m, x); }
+        out(&C, "if(!%s&&%s){\n%s=1;\n", done, hit, done);
+        if (mt->k == ENUM) { int k = 0; for (Node *x = c->a->a; x; x = x->next, k++) if (x->sym) out(&C, "%s%s v%d=%s->a%d_%d;\n", ctype(x->sym->type), vol(), x->sym->id, m, c->a->fn, k); }
+        body(c->b); out(&C, "}\n"); }
       if (s->fn) { out(&C, "if(!%s){\n", done); body(s->c); out(&C, "}\n"); }
       break; }
     case S_IF: { char *c = gen(s->a); out(&C, "if(%s){\n", c); body(s->b); out(&C, "}else{\n"); body(s->c); out(&C, "}\n"); break; }
@@ -210,36 +223,36 @@ static void compile(void) {
   Node head = {0}, *tail = &head;
   /* pass 1: parse; record every signature so call order doesn't matter */
   int *at = mem(sizeof(int) * MAXF);
-  for (int i = 0; i + 1 < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "struct")) {
-    int save = pos; pos = i + 1; char *name = ident(); pos = save;
-    if (findstruct(name)) die(toks[i].line, "struct '%s' is declared twice", name);
-    if (nstruct >= MAXS) die(toks[i].line, "too many structs");
-    Type *u = mem(sizeof *u); u->k = STRUCT; u->name = name; u->sid = nstruct;
-    u->cname = mem(32); snprintf(u->cname, 32, "struct S%d*", nstruct); structs[nstruct++] = u;
-  }
-  for (int i = 0; i + 1 < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "enum")) {
-    int save = pos; pos = i + 1; char *name = ident(); pos = save;
-    if (findstruct(name)) die(toks[i].line, "'%s' is declared twice", name);
-    if (nstruct >= MAXS) die(toks[i].line, "too many types");
-    Type *u = mem(sizeof *u); u->k = ENUM; u->name = name; u->sid = nstruct; structs[nstruct++] = u; }
+  /* find every struct and enum first, so they can be used before they are declared */
+  int parsed = ntok;
+  for (int i = 0; i + 1 < parsed; i++) {
+    int kind = toks[i].kind != T_NAME ? 0 : !strcmp(toks[i].s, "struct") ? STRUCT : !strcmp(toks[i].s, "enum") ? ENUM : 0;
+    if (!kind) continue;
+    int save = pos; pos = i + 1; char *name = ident();
+    if (findstruct(name) || findgen(name) >= 0) die(toks[i].line, "'%s' is declared twice", name);
+    Gen g = {0}; g.name = name; g.kind = kind;
+    if (eat("<")) { do { if (g.ntp >= 4) die(LINE, "too many type names"); g.tp[g.ntp++] = ident(); } while (eat(",")); need(">"); }
+    g.body = pos;
+    for (int j = pos; kind == ENUM && j < parsed && strcmp(toks[j].s, "end"); j++) if (!strcmp(toks[j].s, "(")) g.boxed = 1;
+    if (g.ntp) { if (ngen >= MAXGEN) die(toks[i].line, "too many generic types"); gens[ngen++] = g; } else newtype(kind, name, g.boxed);
+    pos = save; }
+  if (findgen("Option") < 0 && !findstruct("Option")) {   /* built in: enum Option<T> None, Some(T) end */
+    Gen g = {0}; g.name = "Option"; g.kind = ENUM; g.ntp = 1; g.tp[0] = "T"; g.boxed = 1; g.body = ntok; gens[ngen++] = g;
+    const char *body[] = {"None", ",", "Some", "(", "T", ")", "end"};
+    for (int i = 0; i < 7; i++) addtok(i == 1 || i == 3 || i == 5 ? T_PUNCT : T_NAME, body[i], strlen(body[i]), 0);
+    addtok(T_EOF, "end of file", 11, 0); }
   for (int i = 0; i < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "try")) has_try = 1;
   while (toks[pos].kind != T_EOF) {
     int line = LINE;
     nglobals_seen = 0; for (Node *s = head.next; s; s = s->next) nglobals_seen += s->op == S_LET;
-    if (eat("enum")) { Type *u = findstruct(ident());
-      while (!eat("end")) { char *name = ident(); for (int i = 0; i < u->nf; i++) if (!strcmp(u->field[i], name)) die(LINE, "'%s' is repeated", name);
-        if (u->nf >= 32) die(LINE, "too many values"); u->field[u->nf++] = name; eat(","); }
-      if (!u->nf) die(line, "an enum needs at least one value"); continue; }
-    if (eat("struct")) { Type *u = findstruct(ident());
-      while (!eat("end")) { char *name = ident(); need(":");
-        for (int i = 0; i < u->nf; i++) if (!strcmp(u->field[i], name)) die(LINE, "field '%s' is repeated", name);
-        if (u->nf >= 32) die(LINE, "too many fields"); u->field[u->nf] = name; u->ft[u->nf++] = ptype(); eat(","); }
-      if (!u->nf) die(line, "a struct needs at least one field"); continue; }
+    if (is("enum") || is("struct")) { int isenum = is("enum"); pos++; char *name = ident(); int g = findgen(name);
+      if (g >= 0) { while (!is("end")) pos++; pos++; template_of(g); continue; }   /* reading the template checks its syntax */
+      if (isenum) enum_body(findstruct(name)); else struct_body(findstruct(name)); continue; }
     if (!eat("fn")) { tail = tail->next = stmt(); while (tail->next) tail = tail->next; continue; }
     if (nfn >= MAXF) die(line, "too many functions");
-    Fn *f = &fns[nfn]; char *name = ident(); if (findstruct(name)) die(line, "'%s' is already a struct", name); if (findfn(name) >= 0) die(line, "function '%s' is declared twice", name);
+    Fn *f = &fns[nfn]; char *name = ident(); if (findstruct(name) || findgen(name) >= 0) die(line, "'%s' is already a type", name); if (findfn(name) >= 0) die(line, "function '%s' is declared twice", name);
     f->name = name; f->line = line; f->ret = &tv;
-    if (eat("<")) { do { if (f->ntp >= 4) die(line, "too many type names"); Type *p = mem(sizeof *p); p->k = PARAM; p->name = ident(); p->sid = f->ntp; f->tp[f->ntp++] = p; tparams[ntparams++] = p; } while (eat(",")); need(">"); }
+    if (eat("<")) { do { if (f->ntp >= 4) die(line, "too many type names"); Type *p = mem(sizeof *p); p->k = PARAM; p->name = ident(); p->sid = f->ntp; f->tp[f->ntp++] = p; tpn[ntparams] = p->name; tpt[ntparams++] = p; } while (eat(",")); need(">"); }
     need("(");
     while (!eat(")")) { if (f->n >= 16) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n++] = ptype(); if (!is(")")) need(","); }
     if (eat("->")) f->ret = ptype();
@@ -269,11 +282,13 @@ static void compile(void) {
   out(&C, "static const char*ari_files[]={"); for (int i = 0; i < nfiles; i++) { cstr(&C, files[i]); out(&C, ","); } out(&C, "};\n");
   out(&C, "%s", RUNTIME);
   if (uses_gfx) out(&C, "%s", GFX);
-  for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT) out(&C, "struct S%d;\n", i);
-    else { out(&C, "static const char*const enum%d[]={", i); for (int k = 0; k < structs[i]->nf; k++) out(&C, "\"%s\",", structs[i]->field[k]); out(&C, "};\n"); }
+  for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT || structs[i]->boxed) out(&C, "struct S%d;\n", i);
+  for (int i = 0; i < nstruct; i++) if (structs[i]->k == ENUM) { out(&C, "static const char*const enum%d[]={", i); for (int k = 0; k < structs[i]->nf; k++) out(&C, "\"%s\",", structs[i]->field[k]); out(&C, "};\n"); }
   for (int i = 0; i < nft; i++) if (!generic(&fts[i]->t)) { out(&C, "typedef %s(*F%d)(", ctype(fts[i]->ret), i);
     for (int k = 0; k < fts[i]->n; k++) out(&C, "%s%s", k?",":"", ctype(fts[i]->arg[k])); out(&C, fts[i]->n ? ");\n" : "void);\n"); }
-  for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT && !(structs[i]->tuple && generic(structs[i]))) { out(&C, "struct S%d{", i);
+  for (int i = 0; i < nstruct; i++) if (structs[i]->boxed && !generic(structs[i])) { out(&C, "struct S%d{int tag;", i);
+    for (int v = 0; v < structs[i]->nf; v++) for (int k = 0; k < structs[i]->vn[v]; k++) out(&C, "%s a%d_%d;", ctype(structs[i]->vt[v][k]), v, k); out(&C, "};\n"); }
+  for (int i = 0; i < nstruct; i++) if (structs[i]->k == STRUCT && !generic(structs[i])) { out(&C, "struct S%d{", i);
     for (int k = 0; k < structs[i]->nf; k++) out(&C, "%s m%d;", ctype(structs[i]->ft[k]), k); out(&C, "};\n"); }
   for (Sym *y = globals; y; y = y->next) out(&C, "static %s g%d;\n", ctype(y->type), y->id);
   size_t mark = C.n;

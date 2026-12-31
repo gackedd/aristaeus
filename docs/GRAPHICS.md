@@ -58,18 +58,19 @@ Call between `begin_frame` and `end_frame`. y is up.
     sphere(2, 0.5, 0, 0.5, "blue")    -- position, radius, color
     end_3d()
 
-There are no 3D model files, lighting or physics.
+Model files are drawn with `model()` (see below). There is no lighting or physics.
 
 ## Two-player networking (does not need raylib)
 | Call | Does |
 |---|---|
-| `net_host(port)` | wait for one other player |
+| `net_host(port)` | wait for one player on this computer |
+| `net_host_public(port)` | wait for one player from any machine |
 | `net_join(address, port)` | connect; false if it fails |
 | `net_connected()` | is the other player there |
 | `net_send(text)` | send one line of text |
 | `net_receive()` | next message, or "" if none yet |
 
-Works on the same home network using the host's local IP address. Playing over the internet
+To play across a network the host uses `net_host_public` and the other player joins the host's IP address. Playing over the internet
 needs port forwarding or a VPN. Messages are not encrypted, so never send private data, and
 treat what arrives as untrusted. Under WSL, other computers may not be able to reach a host.
 

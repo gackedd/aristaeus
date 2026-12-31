@@ -30,6 +30,7 @@ static void reaches(int i, int line) {   /* function i may run from here */
 }
 static Type *subst(Type *t, Type **bind) {
   if (t->k == PARAM) return bind[t->sid];
+  if ((t->k == STRUCT || t->k == ENUM) && t->base && generic(t)) { Type *a[4]; for (int i = 0; i < t->ntargs; i++) a[i] = subst(t->targs[i], bind); return instantiate(t->base - 1, a); }
   if (t->k == STRUCT && t->tuple) { Type *e[8]; for (int i = 0; i < t->nf; i++) e[i] = subst(t->ft[i], bind); return tupletype(t->nf, e); }
   if (t->k == LIST) return listof(subst(t->elem, bind));
   if (t->k == MAP) return mapof(t->key, subst(t->elem, bind));
@@ -37,6 +38,8 @@ static Type *subst(Type *t, Type **bind) {
   return t; }
 static int unify(Type *p, Type *t, Type **bind);
 static int unify(Type *p, Type *t, Type **bind) {
+  if ((p->k == STRUCT || p->k == ENUM) && p->base && generic(p)) { if (t->k != p->k || t->base != p->base) return 0;
+    for (int i = 0; i < p->ntargs; i++) if (!unify(p->targs[i], t->targs[i], bind)) return 0; return 1; }
   if (p->k == STRUCT && p->tuple && generic(p)) { if (t->k != STRUCT || !t->tuple || t->nf != p->nf) return 0;
     for (int i = 0; i < p->nf; i++) if (!unify(p->ft[i], t->ft[i], bind)) return 0; return 1; }
   if (p->k == PARAM) { if (!bind[p->sid]) bind[p->sid] = t; return bind[p->sid] == t; }
@@ -61,6 +64,31 @@ static Type *indirect(Node *e, Type *t, Node *a) {
   if (n != f->n) die(e->line, "this function takes %d argument(s), got %d", f->n, n);
   for (int k = 0; a; a = a->next, k++) expect(a, f->arg[k], "argument");
   return f->ret; }
+static int nargs(Node *a);
+static Type *subst(Type *t, Type **bind);
+static int unify(Type *p, Type *t, Type **bind);
+static Type *infer(Node *e, int g, Type *want, Type **fields, int n, Node *args, const char *what) {
+  Type *bind[4] = {0}; if (want && want->base == g + 1) memcpy(bind, want->targs, sizeof bind);
+  int count = 0; for (Node *x = args; x; x = x->next) count++;
+  if (count != n) die(e->line, "%s takes %d value(s), got %d", what, n, count);
+  int k = 0; for (Node *x = args; x; x = x->next, k++) {
+    int ready = 1; if (generic(fields[k])) { for (int i = 0; i < gens[g].ntp; i++) ready = ready && bind[i]; }
+    if (ready) expect(x, generic(fields[k]) ? subst(fields[k], bind) : fields[k], "value");
+    else { Type *t = check(x, 0); if (!unify(fields[k], t, bind)) die(x->line, "value must be %s, but got %s", tname(fields[k]), tname(t)); } }
+  for (int i = 0; i < gens[g].ntp; i++) if (!bind[i] || bind[i] == &tv) die(e->line, "can't tell what type %s is here; give the variable a type, like: let x: %s<...> = ...", gens[g].tp[i], gens[g].name);
+  return instantiate(g, bind); }
+static Type *enum_value(Node *e, Type *want) {
+  Type *u = e->decl; int g = -1;
+  if (!u) { g = findgen(e->d->s); u = template_of(g); }
+  int v = 0; while (v < u->nf && strcmp(u->field[v], e->s)) v++;
+  if (v == u->nf) die(e->line, "%s has no value '%s'", e->d->s, e->s);
+  if (!u->vn[v] && e->user) die(e->line, "%s.%s carries no data", e->d->s, e->s);
+  if (u->vn[v] && !e->user) die(e->line, "%s.%s needs its data in brackets", e->d->s, e->s);
+  e->fn = v;
+  if (g >= 0) return infer(e, g, want, u->vt[v], u->vn[v], e->a, e->s);
+  if (nargs(e->a) != u->vn[v]) die(e->line, "%s takes %d value(s), got %d", e->s, u->vn[v], nargs(e->a));
+  int k = 0; for (Node *x = e->a; x; x = x->next, k++) expect(x, u->vt[v][k], "value");
+  return u; }
 static Type *user_call(Node *e) {
   const char *f = e->s; int n = nargs(e->a); Node *a = e->a;
   #define ARGS(k) if (n != k) die(e->line, "%s takes %d argument(s), got %d", f, k, n)
@@ -79,6 +107,7 @@ static Type *user_call(Node *e) {
   return fns[i].ret;
   #undef ARGS
 }
+static Type *expected;   /* the type wanted from the call being checked */
 static Type *call(Node *e) {
   const char *f = e->s; int n = nargs(e->a); Node *a = e->a;
   #define ARGS(k) if (n != k) die(e->line, "%s takes %d argument(s), got %d", f, k, n)
@@ -87,7 +116,10 @@ static Type *call(Node *e) {
   Sym *v = lookup(f);
   if (v && v->type->k == FUNC) { if (v->global && cur >= 0) fns[cur].uses[v->id] = 1; e->sym = v; return indirect(e, v->type, a); }
     Type *u = findstruct(f);
-    if (findfn(f) >= 0 || (u && !u->tuple)) { e->user = 1; return user_call(e); } }
+    if (findfn(f) >= 0 || (u && !u->tuple)) { e->user = 1; return user_call(e); }
+    int g = findgen(f);
+    if (g >= 0 && gens[g].kind == STRUCT) { e->user = 1; Type *t = template_of(g); e->decl = 0;
+      Type *r = infer(e, g, expected, t->ft, t->nf, e->a, f); return r; } }
   if (!strcmp(f, "print")) { for (; a; a = a->next) { Type *t = check(a, 0); if (t == &tv || t->k == FUNC) die(a->line, "can't print %s", tname(t)); } return &tv; }
   if (!strcmp(f, "len")) { ARGS(1); Type *t = check(a, 0); if (t != &ts && t->k != LIST && t->k != MAP) die(e->line, "len needs a string, list or map"); return &ti; }
   if (!strcmp(f, "has") || !strcmp(f, "remove")) { ARGS(2); Type *t = check(a, 0); if (t->k != MAP) die(e->line, "%s needs a map", f); expect(a->next, t->key, "key"); return *f == 'h' ? &tb : &tv; }
@@ -128,7 +160,7 @@ static Type *check(Node *e, Type *want) {
   case E_FLOAT: t = &tf; break;
   case E_STR: t = &ts; break;
   case E_BOOL: t = &tb; break;
-  case E_ENUM: t = e->decl; break;
+  case E_ENUM: t = enum_value(e, want); break;
   case E_TUPLE: { Type *el[8]; int n = 0; Type *w = want && want->k == STRUCT && want->tuple ? want : 0;
     for (Node *x = e->a; x; x = x->next, n++) { if (n >= 8) die(e->line, "too many values");
       if (w && n < w->nf) { expect(x, w->ft[n], "returned value"); el[n] = w->ft[n]; } else { el[n] = check(x, 0); if (el[n] == &tv) die(x->line, "this gives no value"); } }
@@ -155,7 +187,7 @@ static Type *check(Node *e, Type *want) {
     t = mapof(key, el); break; }
   case E_INDEX: a = check(e->a, 0); expect(e->b, a->k == MAP ? a->key : &ti, "index");
     if (a->k == MAP) t = a->elem; else if (a == &ts) t = &ts; else if (a->k == LIST) t = a->elem; else die(e->line, "can't index %s", tname(a)); break;
-  case E_CALL: t = call(e); break;
+  case E_CALL: expected = want; t = call(e); break;
   case E_FIELD: { a = check(e->a, 0); if (a->k != STRUCT) die(e->line, "%s has no fields", tname(a));
     int k = 0; while (k < a->nf && strcmp(a->field[k], e->s)) k++;
     if (k == a->nf) die(e->line, "%s has no field '%s'", a->name, e->s);
@@ -168,7 +200,7 @@ static Type *check(Node *e, Type *want) {
   case E_BIN: {
     const char *o = e->s;
     if (!strcmp(o,"and") || !strcmp(o,"or")) { expect(e->a, &tb, o); expect(e->b, &tb, o); t = &tb; break; }
-    a = check(e->a, 0); b = check(e->b, 0);
+    a = check(e->a, 0); b = check(e->b, !strcmp(o,"==") || !strcmp(o,"~=") ? a : 0);
     if (!strcmp(o,"..")) { if (a != &ts || b != &ts) die(e->line, "'..' joins strings; got %s and %s (use str())", tname(a), tname(b)); t = &ts; }
     else if (!strcmp(o,"==") || !strcmp(o,"~=")) { if (!(num(a) && num(b)) && !(a == b && a != &tv && a->k != FUNC)) die(e->line, "can't compare %s with %s", tname(a), tname(b)); t = &tb; }
     else if ((o[0]=='<' || o[0]=='>') && o[1] != o[0]) { if (!(num(a) && num(b)) && !(a == &ts && b == &ts)) die(e->line, "can't order %s and %s", tname(a), tname(b)); t = &tb; }
@@ -195,12 +227,22 @@ static void stmts(Node *s) {
     case S_TRY: { scoped(s->b); Sym *m = scope; depth++; s->sym = declare(s->s, &ts, 0, s->line); scoped(s->c); depth--; scope = m; break; }
     case S_MATCH: { Type *t = check(s->a, 0); if (t->k != ENUM && t != &ti && t != &ts) die(s->line, "match needs an enum, int or string");
       unsigned char seen[32] = {0};
-      for (Node *c = s->b; c; c = c->next) { for (Node *v = c->a; v; v = v->next) {
-            expect(v, t, "case value");
-            if (t->k == ENUM) { if (v->op != E_ENUM) die(v->line, "a case must be written like %s.%s", t->name, t->field[0]);
-              if (seen[v->fn]++) die(v->line, "'%s' is handled twice", v->s); }
-            else if (v->op != E_INT && v->op != E_STR) die(v->line, "a case must be a plain number or string"); }
-        scoped(c->b); }
+      for (Node *c = s->b; c; c = c->next) {
+        Sym *m = scope; depth++;
+        for (Node *v = c->a; v; v = v->next) {
+          if (t->k == ENUM) {
+            const char *tn = t->base ? gens[t->base-1].name : t->name;
+            if (v->op != E_ENUM || strcmp(v->d->s, tn)) die(v->line, "a case must be written like %s.%s", tn, t->field[0]);
+            int i = 0; while (i < t->nf && strcmp(t->field[i], v->s)) i++;
+            if (i == t->nf) die(v->line, "%s has no value '%s'", tn, v->s);
+            v->fn = i; if (seen[i]++) die(v->line, "'%s' is handled twice", v->s);
+            if (v->user) {
+              if (c->a->next) die(v->line, "a case that names its data can only list one value");
+              if (nargs(v->a) != t->vn[i]) die(v->line, "%s holds %d value(s)", v->s, t->vn[i]);
+              int k = 0; for (Node *x = v->a; x; x = x->next, k++) { if (x->op != E_NAME) die(x->line, "expected a name for the data");
+                x->sym = strcmp(x->s, "_") ? declare(x->s, t->vt[i][k], 0, x->line) : 0; } } }
+          else { expect(v, t, "case value"); if (v->op != E_INT && v->op != E_STR) die(v->line, "a case must be a plain number or string"); } }
+        scoped(c->b); depth--; scope = m; }
       if (s->fn) scoped(s->c);
       else if (t->k != ENUM) die(s->line, "match on %s needs an else", tname(t));
       else for (int k = 0; k < t->nf; k++) if (!seen[k]) die(s->line, "match is missing %s.%s", t->name, t->field[k]);
