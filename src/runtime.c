@@ -6,6 +6,7 @@
 #include <stdint.h>
 #include <setjmp.h>
 typedef struct{long long len,cap;size_t size;char*data;}List;static int depth;
+typedef struct Clo{void*code;}Clo;
 typedef struct Try{jmp_buf j;struct Try*prev;int depth;}Try;static Try*ari_top;static const char*ari_err;
 static const char*ari_dup(const char*s,size_t n);
 static void ari_fail(const char*m,int l){if(ari_top){ari_err="out of memory";if(strcmp(m,ari_err))ari_err=ari_dup(m,strlen(m));longjmp(ari_top->j,1);}fflush(stdout);if(l)fprintf(stderr,"runtime error, %s:%d: %s\n",ari_files[l>>20],l&0xFFFFF,m);else fprintf(stderr,"runtime error: %s\n",m);exit(1);}
@@ -19,11 +20,15 @@ static void ari_mark(uintptr_t w){size_t lo=0,hi=nobj;while(lo<hi){size_t m=(lo+
 __attribute__((noinline,no_sanitize_address))static void ari_stack(void){char here;char*a=&here,*b=ari_bottom;if(a>b){char*t=a;a=b;b=t;}
  a=(char*)(((uintptr_t)a+7)&~(uintptr_t)7);for(;a+8<=b;a+=8){uintptr_t w;memcpy(&w,a,8);ari_mark(w);}}
 static const char*ari_last;
-static void ari_collect(void){ari_last=0;jmp_buf regs;setjmp(regs);qsort(objs,nobj,sizeof*objs,by_addr);ntodo=0;
+static size_t nsorted;
+static void ari_order(void){size_t fresh=nobj-nsorted;if(!fresh)return;qsort(objs+nsorted,fresh,sizeof*objs,by_addr);if(!nsorted)return;
+ Obj*t=malloc(fresh*sizeof*t);if(!t){qsort(objs,nobj,sizeof*objs,by_addr);return;}memcpy(t,objs+nsorted,fresh*sizeof*t);
+ size_t i=nsorted,j=fresh,k=nobj;while(j){if(i&&objs[i-1].p>t[j-1].p)objs[--k]=objs[--i];else objs[--k]=t[--j];}free(t);}
+static void ari_collect(void){ari_last=0;jmp_buf regs;setjmp(regs);ari_order();ntodo=0;
  ari_stack();ari_roots();
  while(ntodo){Obj o=objs[todo[--ntodo]];for(size_t i=0;i+8<=o.n;i+=8){uintptr_t w;memcpy(&w,o.p+i,8);ari_mark(w);}}
  size_t k=0;live=0;for(size_t i=0;i<nobj;i++){if(objs[i].mark){objs[i].mark=0;live+=objs[i].n;objs[k++]=objs[i];}else free(objs[i].p);}
- nobj=k;limit=live*2+(1<<22);}
+ nobj=nsorted=k;limit=live*2+(1<<22);}
 static void*ari_gc(size_t n){if(!n)n=1;if(nobj&&(ari_stress||live+n>limit))ari_collect();
  char*p=calloc(1,n);if(!p){ari_collect();p=calloc(1,n);}if(!p)ari_fail("out of memory",0);
  if(nobj==capobj){capobj=capobj*2+1024;objs=realloc(objs,capobj*sizeof*objs);todo=realloc(todo,capobj*sizeof*todo);if(!objs||!todo)ari_fail("out of memory",0);}
@@ -57,25 +62,30 @@ static const char*ari_read(void){size_t n=0,c=64;char*s=malloc(c);int ch;if(!s)a
  const char*r=ari_dup(s,n);free(s);return r;}
 
 /* ---------- maps: string or int keys, hash index over two lists ---------- */
-typedef struct{List*keys,*vals;long long*slot;size_t nslot;int ints;}Map;
+/* slot: 0 empty, -1 removed, otherwise entry number + 1. gone[i] marks a removed entry. */
+typedef struct{List*keys,*vals,*gone;long long*slot;size_t nslot;int ints;long long dead;}Map;
 #define ARI_K(x) _Generic((x),long long:(uint64_t)(x),const char*:(uint64_t)(uintptr_t)(x))
 static size_t ari_slot(Map*m,uint64_t k){size_t h=1469598103u;
  if(m->ints)h=(size_t)((k^(k>>29))*0xBF58476D1CE4E5B9ULL>>17);else for(const char*s=(const char*)(uintptr_t)k;*s;s++)h=(h^(unsigned char)*s)*16777619u;
  size_t i=h&(m->nslot-1);
- while(m->slot[i]){uint64_t o=((uint64_t*)m->keys->data)[m->slot[i]-1];if(m->ints?o==k:!strcmp((const char*)(uintptr_t)o,(const char*)(uintptr_t)k))break;i=(i+1)&(m->nslot-1);}return i;}
+ while(m->slot[i]){if(m->slot[i]<0){i=(i+1)&(m->nslot-1);continue;}uint64_t o=((uint64_t*)m->keys->data)[m->slot[i]-1];if(m->ints?o==k:!strcmp((const char*)(uintptr_t)o,(const char*)(uintptr_t)k))break;i=(i+1)&(m->nslot-1);}return i;}
 static void ari_index(Map*m,size_t n){long long*s=ari_gc(n*sizeof*s);m->slot=s;m->nslot=n;
  for(long long i=0;i<m->keys->len;i++)m->slot[ari_slot(m,((uint64_t*)m->keys->data)[i])]=i+1;}
-static Map*ari_map(size_t size,int ints){Map*m=ari_gc(sizeof*m);m->ints=ints;m->keys=ari_new(8);m->vals=ari_new(size);ari_index(m,8);return m;}
+static Map*ari_map(size_t size,int ints){Map*m=ari_gc(sizeof*m);m->ints=ints;m->keys=ari_new(8);m->vals=ari_new(size);m->gone=ari_new(1);ari_index(m,8);return m;}
+/* drop removed entries, keeping the order of the rest, then rebuild the index */
+static void ari_compact(Map*m){if(!m->dead)return;size_t z=m->vals->size;long long k=0;
+ for(long long i=0;i<m->keys->len;i++)if(!m->gone->data[i]){((uint64_t*)m->keys->data)[k]=((uint64_t*)m->keys->data)[i];memmove(m->vals->data+z*k,m->vals->data+z*i,z);m->gone->data[k]=0;k++;}
+ m->keys->len=m->vals->len=m->gone->len=k;m->dead=0;size_t n=8;while((size_t)(k+1)*2>n)n*=2;ari_index(m,n);}
+static long long ari_maplen(Map*m){return m->keys->len-m->dead;}
 static long long ari_find(Map*m,uint64_t k){return m->slot[ari_slot(m,k)]-1;}
 static void*ari_put(Map*m,uint64_t k){long long i=ari_find(m,k);
- if(i<0){if((size_t)(m->keys->len+1)*2>m->nslot)ari_index(m,m->nslot*2);
-  i=m->keys->len;*(uint64_t*)ari_push(m->keys)=k;ari_push(m->vals);m->slot[ari_slot(m,k)]=i+1;}
+ if(i<0){if((size_t)(m->keys->len+1)*2>m->nslot){ari_compact(m);if((size_t)(m->keys->len+1)*2>m->nslot)ari_index(m,m->nslot*2);}
+  i=m->keys->len;*(uint64_t*)ari_push(m->keys)=k;ari_push(m->vals);*(char*)ari_push(m->gone)=0;m->slot[ari_slot(m,k)]=i+1;}
  return m->vals->data+m->vals->size*i;}
 static void*ari_get(Map*m,uint64_t k,int l){long long i=ari_find(m,k);if(i<0)ari_fail("key not in map",l);return m->vals->data+m->vals->size*i;}
-static void ari_remove(Map*m,uint64_t k){long long i=ari_find(m,k);if(i<0)return;long long last=--m->keys->len;m->vals->len--;
- ((uint64_t*)m->keys->data)[i]=((uint64_t*)m->keys->data)[last];
- memmove(m->vals->data+m->vals->size*i,m->vals->data+m->vals->size*last,m->vals->size);ari_index(m,m->nslot);}
-static List*ari_keys(Map*m){List*x=ari_new(8);for(long long i=0;i<m->keys->len;i++){uint64_t k=((uint64_t*)m->keys->data)[i];*(uint64_t*)ari_push(x)=k;}return x;}
+static void ari_remove(Map*m,uint64_t k){size_t at=ari_slot(m,k);long long i=m->slot[at]-1;if(i<0)return;
+ m->slot[at]=-1;m->gone->data[i]=1;m->dead++;memset(m->vals->data+m->vals->size*i,0,m->vals->size);if(m->dead*2>m->keys->len)ari_compact(m);}
+static List*ari_keys(Map*m){ari_compact(m);List*x=ari_new(8);for(long long i=0;i<m->keys->len;i++){uint64_t k=((uint64_t*)m->keys->data)[i];*(uint64_t*)ari_push(x)=k;}return x;}
 
 /* ---------- files ---------- */
 static const char*ari_read_file(const char*path,int l){FILE*f=fopen(path,"rb");if(!f)ari_fail("can't open file",l);
@@ -164,6 +174,8 @@ static const char*ari_rgb(long long r,long long g,long long b,int l){if(r<0||r>2
 typedef struct{char*p;size_t n,cap;}Str;
 static void sb(Str*s,const char*t){size_t k=strlen(t);if(s->n+k+1>s->cap){size_t c=(s->n+k+1)*2;char*p=ari_gc(c);if(s->n)memcpy(p,s->p,s->n);s->p=p;s->cap=c;}
  memcpy(s->p+s->n,t,k+1);s->n+=k;if(s->n>(1<<24))ari_fail("value is too large to print",0);}
+static void sb_add(Str*s,const char*t){size_t k=strlen(t);if(s->n+k+1>s->cap){size_t c=(s->n+k+1)*2;char*p=ari_gc(c);if(s->n)memcpy(p,s->p,s->n);s->p=p;s->cap=c;}
+ memcpy(s->p+s->n,t,k+1);s->n+=k;}
 /* ---------- list helpers ---------- */
 static void*ari_insert(List*x,long long i,int l){if(i<1||i>x->len+1)ari_fail("index out of range",l);ari_push(x);char*p=x->data+x->size*(i-1);
  memmove(p+x->size,p,x->size*(x->len-i));return p;}

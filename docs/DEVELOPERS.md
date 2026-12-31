@@ -43,6 +43,13 @@ If it can end a function, update `returns()`.
 - Generics are compiled once per set of types: `instance()` in check.c clones the function body.
 - Function types are interned by `fntype()` and become C typedefs.
 
+## Closures
+A function value points to `{code, captured values}`. An anonymous function's body is checked
+where it is written (`check_lambda`), and lookups record captures. Named functions used as
+values get a small wrapper.
+
+`sh bench/run.sh` times the cases that have been slow before.
+
 ## Testing
 `sh tests.sh`. Each `t 'expected text' 'program'` line runs one program and looks for the text
 in its output. Tests between `export ARIS_GC_STRESS=1` and `unset` collect at every

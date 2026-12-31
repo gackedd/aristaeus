@@ -1,0 +1,4 @@
+var m: {int: int} = {}
+for i = 1, 20000 do m[i] = i end
+for i = 1, 20000 do remove(m, i) end
+print(len(m))

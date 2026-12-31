@@ -63,7 +63,24 @@ let q, r = divide(17, 5)
 fn twice(f: fn(int) -> int, x: int) -> int return f(f(x)) end
 print(q, r, twice(fn(n: int) -> int return n * 3 end, 2))
 ```
-`x.f(a)` means `f(x, a)`. Anonymous functions cannot use the surrounding function's locals.
+`x.f(a)` means `f(x, a)`.
+
+## Closures
+An anonymous function can use the variables around it. It takes a copy of each value when it
+is created. Lists, maps and structs are shared, so changes to their contents are visible on
+both sides. A captured variable cannot be reassigned inside the function.
+```lua
+fn adder(n: int) -> fn(int) -> int
+  return fn(x: int) -> int return x + n end
+end
+let add5 = adder(5)
+
+var total = [0]
+let record = fn(v: int) total[1] += v end
+record(add5(1))
+record(10)
+print(total[1])                  -- 16
+```
 
 ## Structs
 ```lua
@@ -136,6 +153,10 @@ print(s.items, size(t))
 Type arguments are inferred from values. When there is nothing to infer from (`Option.None`,
 `Stack([])`), give the variable a type. A generic function is checked when it is used.
 
+## Compile errors
+Type and name errors are all reported together (up to 20). A syntax error stops at the first.
+With `--json`, each error is one line.
+
 ## Errors
 ```lua
 try
@@ -153,3 +174,13 @@ There is no version lock, and a package's code can do anything your program can.
 
 ## Names
 Keywords and type names are reserved. Other built-in names can be reused; your definition wins.
+
+## Limits
+8,192 functions, 4,096 globals, 8,192 types, 1,024 files, 128 fields or enum cases per type,
+16 parameters per function.
+
+## Performance notes
+Removing a map key takes constant time on average, and maps keep insertion order.
+`s ..= x` in a loop is fast when nothing else reads `s` inside that loop. Reading `s` there,
+or using `try` anywhere in the program, copies the string on each append; for large text,
+collect the pieces in a list and `join` them.

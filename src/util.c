@@ -1,5 +1,7 @@
 /* Aristaeus compiler: lex -> parse -> type check -> C -> native.
    Build:  cc -O2 aristaeus.c -o aris  */
+#include <stdint.h>
+#include <setjmp.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -10,15 +12,21 @@
 #include <sys/wait.h>
 
 static const char *path; static int json;
-#define MAXFILES 64
+#define MAXFILES 1024
 static char *files[MAXFILES]; static int nfiles;
 static void jstr(const char *s) { putchar('"'); for (; *s; s++) { if (*s=='"'||*s=='\\') putchar('\\');
   if ((unsigned char)*s < 32) printf("\\u%04x", *s); else putchar(*s); } putchar('"'); }
+/* The checker sets `recover` around each statement, so one mistake does not hide the rest. */
+static jmp_buf *recover; static int nerrors;
+#define MAXERRORS 20
 static void die(int line, const char *fmt, ...) {
   char m[512]; va_list ap; va_start(ap, fmt); vsnprintf(m, sizeof m, fmt, ap); va_end(ap);
-  if (line && nfiles) { path = files[line >> 20]; line &= 0xFFFFF; }
+  const char *shown_path = path; if (line && nfiles) { path = files[line >> 20]; line &= 0xFFFFF; }
   if (json) { printf("{\"file\":"); jstr(path); printf(",\"line\":%d,\"error\":", line); jstr(m); puts("}"); }
   else fprintf(stderr, "%s:%d: error: %s\n", path, line, m);
+  path = shown_path;
+  if (recover && ++nerrors < MAXERRORS) longjmp(*recover, 1);
+  if (recover && !json) fprintf(stderr, "stopped after %d errors\n", MAXERRORS);
   exit(1);
 }
 static void *mem(size_t n) { void *p = calloc(1, n ? n : 1); if (!p) die(0, "out of memory"); return p; }
@@ -53,21 +61,21 @@ static int findnative(const char *s) { for (int i = 0; i < (int)(sizeof natives 
 
 /* ---------- types ---------- */
 typedef struct Type Type;
-struct Type { int k; Type *elem, *list, *map; char *name, *cname; int sid, nf; char *field[32]; Type *ft[32]; int tuple; Type *key, *imap; int boxed, base, ntargs; Type *targs[4]; Type **vt[32]; int vn[32]; };
+struct Type { int k; Type *elem, *list, *map; char *name, *cname; int sid, nf; char *field[128]; Type *ft[128]; int tuple; Type *key, *imap; int boxed, base, ntargs; Type *targs[4]; Type **vt[128]; int vn[128]; };
 enum { VOID, INT, FLOAT, BOOL, STR, LIST, STRUCT, MAP, ENUM, FUNC, PARAM };
-#define MAXS 128
+#define MAXS 8192
 static Type *structs[MAXS]; static int nstruct;
 typedef struct { char *name; int kind, ntp, body, boxed; char *tp[4]; } Gen;   /* struct Name<T> or enum Name<T> */
-#define MAXGEN 64
+#define MAXGEN 1024
 static Gen gens[MAXGEN]; static int ngen;
 static int findgen(const char *s) { for (int i = 0; i < ngen; i++) if (!strcmp(gens[i].name, s)) return i; return -1; }
 static Type *findstruct(const char *s) { for (int i = 0; i < nstruct; i++) if (!strcmp(structs[i]->name, s)) return structs[i]; return 0; }
-static Type tv={VOID,0,0}, ti={INT,0,0}, tf={FLOAT,0,0}, tb={BOOL,0,0}, ts={STR,0,0};
+static Type poison={VOID,0,0}; static Type tv={VOID,0,0}, ti={INT,0,0}, tf={FLOAT,0,0}, tb={BOOL,0,0}, ts={STR,0,0};
 static Type *listof(Type *e) { if (!e->list) { e->list = mem(sizeof(Type)); e->list->k = LIST; e->list->elem = e; } return e->list; }
 static Type *mapof(Type *key, Type *e) { Type **slot = key->k == INT ? &e->imap : &e->map;
   if (!*slot) { *slot = mem(sizeof(Type)); (*slot)->k = MAP; (*slot)->elem = e; (*slot)->key = key; } return *slot; }
 typedef struct { Type t; int n; Type *arg[16], *ret; } FnType;
-#define MAXFT 256
+#define MAXFT 8192
 static FnType *fts[MAXFT]; static int nft;
 static const char *tname(Type *t);
 static Type *tupletype(int n, Type **e) {   /* an unnamed struct, shared by equal element types */

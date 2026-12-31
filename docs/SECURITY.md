@@ -17,7 +17,7 @@ can, run other programs and open connections. Only run code you trust.
 Indexes are bounds-checked, integer arithmetic is overflow-checked and memory is managed by a
 garbage collector. The collector is conservative and hand-written, so a bug there could corrupt
 memory. The test suite, including tests that collect on every allocation, passes under
-AddressSanitizer and UndefinedBehaviorSanitizer, and a mutation run of 34,884 broken programs
+AddressSanitizer and UndefinedBehaviorSanitizer, and mutation runs of over 60,000 broken programs
 found no compiler crash. That lowers the risk; it does not prove there are no bugs.
 
 ## Limits

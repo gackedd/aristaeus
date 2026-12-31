@@ -71,7 +71,7 @@ t '6 10 7' 'fn double(x: int) -> int return x * 2 end\nfn apply(f: fn(int) -> in
 t '6 10 done' 'struct B act: fn(int) -> int end\nfn double(x: int) -> int return x * 2 end\nlet b = B(double)\nvar fs: [fn()] = [fn() print("done") end]\nlet h = fs[1]\nprint(b.act(3), b.act(5))\nh()'
 t 'not declared' 'let f = fn() print(s) end\nlet s = "x"'
 t 'not declared' 'fn p() print(s) end\nlet g = p\nlet s = "x"'
-t 'not declared' 'fn m() let y = 1\nlet f = fn() print(y) end end\nm()'
+t '1' 'fn m() let y = 1\nlet f = fn() print(y) end\nf() end\nm()'
 # generics
 t 'a 1 [2, 4] 3' 'fn first<T>(xs: [T]) -> T return xs[1] end\nfn map<T, U>(xs: [T], f: fn(T) -> U) -> [U]\n var out: [U] = []\n for x in xs do push(out, f(x)) end\n return out\nend\nlet d = map([1, 2], fn(x: int) -> int return x * 2 end)\nprint(first(["a"]), first([1]), `[{d[1]}, {d[2]}]`, len(map(["abc"], fn(s: string) -> int return len(s) end)) + 2)'
 t 'argument must be T' 'fn same<T>(a: T, b: T) -> T return a end\nsame(1, "a")'
@@ -142,6 +142,24 @@ for f in "$T"/doc*.ari; do [ -f "$f" ] || continue
   sed 's|"../lib/|"lib/|' "$f" > "$T/d.ari"
   if ./aris check "$T/d.ari" >/dev/null 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL doc example: $(./aris check "$T/d.ari" 2>&1)"; head -5 "$f"; fi
 done
+# maps keep their order when entries are removed
+t '[1, 3, 4, 2] {1: 1, 3: 3, 4: 4, 2: 20} 4 false' 'var m: {int: int} = {}\nfor i = 1, 4 do m[i] = i end\nremove(m, 2)\nm[2] = 20\nprint(keys(m), m, len(m), has(m, 9))'
+t '1000 2001 3000 true' 'var m: {string: int} = {}\nfor i = 1, 3000 do m[str(i)] = i end\nfor i = 1, 2000 do remove(m, str(i)) end\nprint(len(m), keys(m)[1], m["3000"], m == m)'
+# appending in loops, including every case where the shortcut must not apply
+t 'xxx abab ab,abab, 12231 q1q2 zz' 'fn f() -> string\n var s = ""\n for i = 1, 3 do s ..= "x" end\n return s\nend\nvar g = ""\nvar n = 0\nwhile n < 2 do g ..= "ab" n += 1 end\nvar seen = ""\nvar h = ""\nfor i = 1, 2 do h ..= "ab" seen ..= h .. "," h ..= "" end\nvar p = ""\nfor i in [1, 2] do p ..= str(i) for j = 1, 1 do p ..= str(i + 1) end if i == 2 then p ..= "1" end end\nvar q = ""\nfn peek() -> string return q end\nvar r = ""\nfor i = 1, 2 do q ..= "q" .. str(i) r = peek() end\nvar z = ""\nfor i = 1, 2 do var inner = "" inner ..= "z" z ..= inner end\nprint(f(), g, seen, p, r, z)'
+# every checking error is reported, not only the first
+t "$T/t.ari:1: error: initial value must be int, but got string $T/t.ari:3: error: 'nope' is not declared here $T/t.ari:5: error: return value" 'let a: int = "x"\nprint(a)\nprint(nope)\nfn f() -> int\n return "s"\nend'
+# closures
+t '[3, 4] 15 111' 'fn keep<T>(xs: [T], f: fn(T) -> bool) -> [T]\n var out: [T] = []\n for x in xs do if f(x) then push(out, x) end end\n return out\nend\nfn run() \n let low = 2\n var total = [0]\n let big = keep([1, 2, 3, 4], fn(x: int) -> bool return x > low end)\n let add = fn(n: int) total[1] += n end\n add(5) add(10)\n let a = 100\n let nest = fn() -> int\n  let b = 10\n  let inner = fn() -> int return a + b + 1 end\n  return inner()\n end\n print(big, total[1], nest())\nend\nrun()'
+t '11 13' 'fn adder(n: int) -> fn(int) -> int return fn(x: int) -> int return x + n end end\nvar fs: [fn(int) -> int] = []\nfor i = 1, 3 do push(fs, adder(i)) end\nlet one = fs[1]\nlet three = fs[3]\nprint(one(10), three(10))'
+t 'captured by value' 'fn f() var n = 0\n let g = fn() n += 1 end\n g() end'
+t 'a a 1' 'fn make<T>(v: T) -> fn() -> T return fn() -> T return v end end\nlet s = make("a")\nlet n = make(1)\nprint(s(), s(), n())'
+export ARIS_GC_STRESS=1
+t 'k3 k3!' 'fn make(n: int) -> fn(string) -> string\n let name = "k" .. str(n)\n return fn(end_: string) -> string return name .. end_ end\nend\nlet f = make(3)\nvar junk: [string] = []\nfor i = 1, 50 do push(junk, "x" .. str(i)) end\nprint(f(""), f("!"))'
+unset ARIS_GC_STRESS
+# well past the old limits on functions and globals
+{ for i in $(seq 1 1500); do printf 'let g%s = %s\nfn f%s() -> int return g%s end\n' $i $i $i $i; done; echo 'print(f1500() + f1())'; } > "$T/big.ari"
+if [ "$(./aris run "$T/big.ari" 2>&1)" = 1501 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL big program"; fi
 # two players: a host in the background and a second program that joins it
 cat > "$T/host.ari" <<'ARI'
 net_host(47123)

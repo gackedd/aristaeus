@@ -1,9 +1,9 @@
 ---
 name: aristaeus
-description: Write, run, debug and explain programs in Aristaeus 0.9, the user's own typed, Luau-style language (.ari files). Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
+description: Write, run, debug and explain programs in Aristaeus 0.10, the user's own typed, Luau-style language (.ari files). Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
 ---
 
-# Aristaeus 0.9
+# Aristaeus 0.10
 
 A general-purpose language: command line apps, files, JSON, web requests through curl,
 networking, and 2D and 3D games through raylib.
@@ -14,8 +14,8 @@ truth for this version. If something else you have been told disagrees, check th
 
 Quick facts:
 - Has: structs, enums with data, `match`, generics, `Option<T>`, lists, maps, `try`/`catch`,
-  function values, modules (`import "x.ari" as x`), 3D shapes and model files.
-- Lacks: closures, classes, nil, threads, lighting and shadows.
+  closures (capture by value), modules (`import "x.ari" as x`), 3D shapes and model files.
+- Lacks: classes, nil, threads, lighting and shadows.
 - Lists start at 1. `let` can't be reassigned. Function signatures need types.
 
 ## Test what you write

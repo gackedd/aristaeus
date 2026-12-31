@@ -1,6 +1,6 @@
 /* ---------- parser ---------- */
 typedef struct Node Node;
-typedef struct Sym { char *name; Type *type; int mut, id, global, depth; struct Sym *next; } Sym;
+typedef struct Sym { char *name; Type *type; int mut, id, global, depth, live; struct Sym *next; } Sym;
 struct Node { int user; int op, line; char *s; Node *a, *b, *c, *d, *next; Type *type, *decl; Sym *sym; int fn; };
 enum { E_INT=1, E_FLOAT, E_STR, E_BOOL, E_NAME, E_LIST, E_INDEX, E_CALL, E_UN, E_BIN, E_FIELD, E_MAP, E_ENUM, E_LAMBDA, E_FNREF, E_TUPLE, E_PICK, S_TRY, S_MATCH, S_CASE,
        S_LET, S_ASSIGN, S_IF, S_WHILE, S_FOR, S_EACH, S_RETURN, S_BREAK, S_CONTINUE, S_CHECK, S_EXPR };
@@ -53,7 +53,7 @@ static Type *ptype(void) {
     if (n != gens[g].ntp) die(LINE, "%s needs %d type argument(s)", gens[g].name, gens[g].ntp); return instantiate(g, a); }
   die(LINE, "unknown type '%s'", PEEK); return 0;
 }
-#define MAXL 256
+#define MAXL 8192
 typedef struct { int n, line, at; char *pn[16]; Type *pt[16], *ret; Node *body, *ref; } Lambda;
 static Lambda lambdas[MAXL]; static int nlambda, nglobals_seen;
 static Node *block(void);
@@ -61,13 +61,13 @@ static void struct_body(Type *u) {
   int line = LINE;
   while (!eat("end")) { char *name = ident(); need(":");
     for (int i = 0; i < u->nf; i++) if (!strcmp(u->field[i], name)) die(LINE, "field '%s' is repeated", name);
-    if (u->nf >= 32) die(LINE, "too many fields"); u->field[u->nf] = name; u->ft[u->nf++] = ptype(); eat(","); }
+    if (u->nf >= 128) die(LINE, "too many fields"); u->field[u->nf] = name; u->ft[u->nf++] = ptype(); eat(","); }
   if (!u->nf) die(line, "a struct needs at least one field"); }
 static void enum_body(Type *u) {
   int line = LINE;
   while (!eat("end")) { char *name = ident(); int v = u->nf;
     for (int i = 0; i < v; i++) if (!strcmp(u->field[i], name)) die(LINE, "'%s' is repeated", name);
-    if (v >= 32) die(LINE, "too many values"); u->field[u->nf++] = name;
+    if (v >= 128) die(LINE, "too many values"); u->field[u->nf++] = name;
     if (eat("(")) { u->vt[v] = mem(8 * sizeof(Type*)); do { if (u->vn[v] >= 8) die(LINE, "too many values in one case"); u->vt[v][u->vn[v]++] = ptype(); } while (eat(",")); need(")"); }
     eat(","); }
   if (!u->nf) die(line, "an enum needs at least one value"); }

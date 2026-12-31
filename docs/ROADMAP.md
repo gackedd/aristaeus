@@ -1,9 +1,8 @@
 # Roadmap to 1.0
 
 Needed before 1.0:
-- Closures
 - Threads or another way to run work side by side
-- All compile errors at once, not just the first
+- All syntax errors at once (type errors already are)
 - Windows without WSL
 - Verification with real raylib, then lights and shadows
 - A frozen language: after 1.0, updates should not break existing programs

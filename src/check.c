@@ -1,13 +1,21 @@
 /* ---------- semantic analysis ---------- */
-#define MAXF 1024
-#define MAXG 256
+#define MAXF 8192
+#define MAXG 4096
+#define GW (MAXG / 64)   /* words in a set of globals */
 typedef struct { char *name; int line, n; char *pn[16]; Type *pt[16], *ret; Node *body; Sym *params[16];
-  unsigned char uses[MAXG], calls[MAXF]; int ntp, at, origin; Type *tp[4], *bind[4]; } Fn;
+  uint64_t uses[GW]; int *calls, ncalls, capcalls; int ntp, at, origin; Type *tp[4], *bind[4]; int lambda, checked, asvalue, ncap; Sym **caps; } Fn;
 static Fn fns[MAXF]; static int nfn, nglobal, nsym, depth, loops, cur = -1;
 static Sym *scope;
 typedef struct Site { int fn, ready, line; struct Site *next; } Site; static Site *sites;
 
 static Sym *lookup(const char *s) { for (Sym *y = scope; y; y = y->next) if (!strcmp(y->name, s)) return y; return 0; }
+typedef struct Frame { int fn, base; struct Frame *up; } Frame;   /* the anonymous functions being checked */
+static Frame *frame;
+static void capture(Sym *y) {
+  for (Frame *f = frame; f; f = f->up) if (!y->global && y->depth < f->base) {
+    Fn *fn = &fns[f->fn]; int i = 0; while (i < fn->ncap && fn->caps[i] != y) i++;
+    if (i == fn->ncap) { fn->caps = realloc(fn->caps, (fn->ncap + 1) * sizeof *fn->caps); if (!fn->caps) die(0, "out of memory"); fn->caps[fn->ncap++] = y; } }
+}
 static int findfn(const char *s) { for (int i = 0; i < nfn; i++) if (!strcmp(fns[i].name, s)) return i; return -1; }
 static Sym *declare(char *name, Type *t, int mut, int line) {
   Sym *old = lookup(name);
@@ -24,8 +32,11 @@ static void expect(Node *e, Type *want, const char *what) {
 }
 static int num(Type *t) { return t == &ti || t == &tf; }
 static int nargs(Node *a) { int n = 0; for (; a; a = a->next) n++; return n; }
+static void uses_global(int g) { if (cur >= 0) fns[cur].uses[g / 64] |= (uint64_t)1 << (g % 64); }
 static void reaches(int i, int line) {   /* function i may run from here */
-  if (cur >= 0) fns[cur].calls[i] = 1;
+  if (cur >= 0) { Fn *f = &fns[cur]; if (f->ncalls && f->calls[f->ncalls-1] == i) return;
+    if (f->ncalls == f->capcalls) { f->capcalls = f->capcalls * 2 + 8; f->calls = realloc(f->calls, f->capcalls * sizeof(int)); if (!f->calls) die(line, "out of memory"); }
+    f->calls[f->ncalls++] = i; }
   else { Site *s = mem(sizeof *s); s->fn = i; s->ready = nglobal; s->line = line; s->next = sites; sites = s; }
 }
 static Type *subst(Type *t, Type **bind) {
@@ -51,14 +62,21 @@ static int unify(Type *p, Type *t, Type **bind) {
   return unify(a->ret, b->ret, bind); }
 static Node *clone(Node *n, Type **bind) {
   if (!n) return 0; Node *c = mem(sizeof *c); *c = *n; if (c->decl && c->op == S_LET) c->decl = subst(c->decl, bind);
-  c->a = clone(n->a, bind); c->b = clone(n->b, bind); c->c = clone(n->c, bind); c->d = clone(n->d, bind); c->next = clone(n->next, bind); return c; }
+  c->a = clone(n->a, bind); c->b = clone(n->b, bind); c->c = clone(n->c, bind); c->d = clone(n->d, bind); c->next = clone(n->next, bind);
+  if (n->op == E_LAMBDA) {   /* each copy of a generic function needs its own anonymous functions */
+    if (nfn >= MAXF) die(n->line, "too many functions");
+    int i = nfn++; Fn *f = &fns[i], *o = &fns[n->d->fn]; *f = *o; f->calls = 0; f->ncalls = f->capcalls = 0; f->caps = 0; f->ncap = 0; f->checked = 0;
+    for (int k = 0; k < f->n; k++) f->pt[k] = subst(o->pt[k], bind);
+    f->ret = subst(o->ret, bind); f->body = clone(o->body, bind); c->d = node(0, n->line); c->d->fn = i; }
+  return c; }
 /* generic functions are compiled once for each set of types they are used with */
 static int instance(int g, Type **bind, int line) {
   for (int i = 0; i < nfn; i++) if (fns[i].origin == g + 1 && !memcmp(fns[i].bind, bind, sizeof fns[i].bind)) return i;
   if (nfn >= MAXF) die(line, "too many generic instances");
-  Fn *f = &fns[nfn], *s = &fns[g]; *f = *s; f->ntp = 0; f->origin = g + 1; memcpy(f->bind, bind, sizeof f->bind);
+  int at = nfn++; Fn *f = &fns[at], *s = &fns[g];   /* reserve the slot: cloning may add functions */
+  *f = *s; f->calls = 0; f->ncalls = f->capcalls = 0; f->ntp = 0; f->origin = g + 1; memcpy(f->bind, bind, sizeof f->bind);
   for (int i = 0; i < f->n; i++) f->pt[i] = subst(s->pt[i], bind);
-  f->ret = subst(s->ret, bind); f->body = clone(s->body, bind); return nfn++; }
+  f->ret = subst(s->ret, bind); f->body = clone(s->body, bind); return at; }
 static Type *indirect(Node *e, Type *t, Node *a) {
   FnType *f = (FnType*)t; int n = 0; for (Node *x = a; x; x = x->next) n++;
   if (n != f->n) die(e->line, "this function takes %d argument(s), got %d", f->n, n);
@@ -114,7 +132,7 @@ static Type *call(Node *e) {
   if (!strcmp(f, "$str")) { e->s = "str"; f = e->s; e->user = -1; }
   if (e->user >= 0) {
   Sym *v = lookup(f);
-  if (v && v->type->k == FUNC) { if (v->global && cur >= 0) fns[cur].uses[v->id] = 1; e->sym = v; return indirect(e, v->type, a); }
+  if (v && v->type->k == FUNC) { capture(v); if (v->global) uses_global(v->id); e->sym = v; return indirect(e, v->type, a); }
     Type *u = findstruct(f);
     if (findfn(f) >= 0 || (u && !u->tuple)) { e->user = 1; return user_call(e); }
     int g = findgen(f);
@@ -153,6 +171,7 @@ static Type *call(Node *e) {
     return x->ret=='I'?listof(&ti):x->ret=='L'?listof(&ts):x->ret=='i'?&ti:x->ret=='f'?&tf:x->ret=='s'?&ts:x->ret=='b'?&tb:&tv; }
   die(e->line, "unknown function '%s'", f); return 0;
 }
+static void check_lambda(int i);
 static Type *check(Node *e, Type *want) {
   Type *t = &tv, *a, *b;
   switch (e->op) {
@@ -167,13 +186,15 @@ static Type *check(Node *e, Type *want) {
     t = tupletype(n, el); break; }
   case E_PICK: { a = check(e->a, 0); if (a->k != STRUCT || !a->tuple) die(e->line, "only several returned values can be unpacked, not %s", tname(a));
     t = a->ft[e->fn]; break; }
-  case E_LAMBDA: { Lambda *f = &lambdas[e->fn]; t = fntype(f->n, f->pt, f->ret); reaches(e->d->fn, e->line); break; }
+  case E_LAMBDA: { int i = e->d->fn; check_lambda(i); t = fntype(fns[i].n, fns[i].pt, fns[i].ret); reaches(i, e->line); break; }
   case E_FNREF:
   case E_NAME: e->sym = lookup(e->s);
     if (!e->sym && findfn(e->s) >= 0) { int i = findfn(e->s); if (fns[i].ntp) die(e->line, "a generic function can't be used as a value");
-      e->op = E_FNREF; e->fn = i; reaches(i, e->line); t = fntype(fns[i].n, fns[i].pt, fns[i].ret); break; }
+      e->op = E_FNREF; e->fn = i; fns[i].asvalue = 1; reaches(i, e->line); t = fntype(fns[i].n, fns[i].pt, fns[i].ret); break; }
     if (!e->sym) die(e->line, "'%s' is not declared here", e->s);
-    if (e->sym->global && cur >= 0) fns[cur].uses[e->sym->id] = 1; t = e->sym->type; break;
+    if (e->sym->type == &poison) longjmp(*recover, 1);
+    capture(e->sym);
+    if (e->sym->global) uses_global(e->sym->id); t = e->sym->type; break;
   case E_LIST: {
     Type *el = want && want->k == LIST ? want->elem : 0;
     if (!e->a) { if (!el) die(e->line, "empty list needs a type, like: var xs: [int] = []"); }
@@ -213,20 +234,30 @@ static Type *check(Node *e, Type *want) {
   return e->type = t;
 }
 static void stmts(Node *s);
+static void one_stmt(Node *s);
 static void scoped(Node *s) { Sym *m = scope; depth++; stmts(s); depth--; scope = m; }
 static void stmts(Node *s) {
-  for (; s; s = s->next) switch (s->op) {
+  for (; s; s = s->next) {
+    jmp_buf here, *outer = recover; Sym *sc = scope; int d = depth, l = loops, c = cur;
+    if (!setjmp(here)) { recover = &here; one_stmt(s); }
+    else { scope = sc; depth = d; loops = l; cur = c;
+      if (s->op == S_LET) { jmp_buf skip; if (!setjmp(skip)) { recover = &skip; s->sym = declare(s->s, &poison, 1, s->line); } } }
+    recover = outer; }
+}
+static void one_stmt(Node *s) {
+  switch (s->op) {
     case S_LET: { if (s->d) { Type *t = check(s->a, 0); if (t->k != STRUCT || !t->tuple || t->nf != s->d->fn) die(s->line, "expected %d values, got %s", s->d->fn, tname(t)); }
       Type *t = s->decl;
       if (t) expect(s->a, t, "initial value"); else { t = check(s->a, 0); if (t == &tv) die(s->line, "this gives no value"); }
       s->sym = declare(s->s, t, s->fn, s->line); break; }
     case S_ASSIGN: { Node *l = s->a; Type *t = check(l, 0);
+      if (l->op == E_NAME && !l->sym->global && frame && l->sym->depth < frame->base) die(s->line, "'%s' is captured by value and can't be reassigned here (keep it in a list or struct)", l->s);
       if (l->op == E_NAME && !l->sym->mut) die(s->line, "'%s' can't be reassigned (use var)", l->s);
       if (l->op == E_INDEX && l->a->type == &ts) die(s->line, "strings can't be changed");
       expect(s->b, t, "assigned value"); break; }
     case S_TRY: { scoped(s->b); Sym *m = scope; depth++; s->sym = declare(s->s, &ts, 0, s->line); scoped(s->c); depth--; scope = m; break; }
     case S_MATCH: { Type *t = check(s->a, 0); if (t->k != ENUM && t != &ti && t != &ts) die(s->line, "match needs an enum, int or string");
-      unsigned char seen[32] = {0};
+      unsigned char seen[128] = {0};
       for (Node *c = s->b; c; c = c->next) {
         Sym *m = scope; depth++;
         for (Node *v = c->a; v; v = v->next) {
@@ -277,5 +308,17 @@ static int returns(Node *s) {
     if (s->op == S_WHILE && s->a->op == E_BOOL && s->a->s[0] == 't' && !breaks(s->b)) return 1;
     if (s->op == S_MATCH) { int all = !s->fn || returns(s->c); for (Node *c = s->b; c; c = c->next) all = all && returns(c->b); if (all) return 1; } }
   return 0;
+}
+static void check_lambda(int i) {
+  Fn *f = &fns[i]; Sym *sc = scope; int c = cur, d = depth, l = loops; jmp_buf *outer = recover, here;
+  Frame me = { i, depth + 1, frame };
+  f->ncap = 0; cur = i; depth++; loops = 0; frame = &me;
+  if (!setjmp(here)) { recover = &here;
+    for (int k = 0; k < f->n; k++) f->params[k] = declare(f->pn[k], f->pt[k], 0, f->line);
+    stmts(f->body);
+    if (f->ret != &tv && !returns(f->body)) die(f->line, "this function can finish without returning %s", tname(f->ret));
+    f->checked = 1; }
+  frame = me.up; scope = sc; cur = c; depth = d; loops = l; recover = outer;
+  if (!f->checked) longjmp(*recover, 1);   /* already reported inside */
 }
 

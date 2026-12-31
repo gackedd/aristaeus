@@ -1,4 +1,7 @@
 # Changelog
+## 0.10.0
+Closures. All type errors reported together. Much higher size limits. Map removal is fast and
+maps keep their order. Faster appends in loops and faster garbage collection.
 ## 0.9.0
 Enums with data, generic structs and enums, built-in Option<T>, JSON library. Docs rewritten.
 **Breaking:** `net_host` now accepts this computer only; use `net_host_public` for other machines.

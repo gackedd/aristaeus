@@ -1,0 +1,6 @@
+fn build(n: int) -> string
+  var s = ""
+  for i = 1, n do s ..= "x" end
+  return s
+end
+print(len(build(100000)))

@@ -1,0 +1,6 @@
+var keep: [[int]] = []
+for i = 1, 3000000 do
+  let t = [i]
+  if i % 20 == 0 then push(keep, t) end
+end
+print(len(keep))
