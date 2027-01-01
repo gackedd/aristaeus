@@ -154,7 +154,8 @@ Type arguments are inferred from values. When there is nothing to infer from (`O
 `Stack([])`), give the variable a type. A generic function is checked when it is used.
 
 ## Compile errors
-Type and name errors are all reported together (up to 20). A syntax error stops at the first.
+Errors are reported together (up to 20). After a syntax error, checking resumes at the next
+unindented `fn`, `struct` or `enum`, so one syntax error is reported per block.
 With `--json`, each error is one line.
 
 ## Errors
@@ -170,7 +171,7 @@ end
 ## Modules and packages
 `import "other.ari"` shares its names. `import "other.ari" as o` keeps them behind `o.`.
 A package is a git repository with a `lib.ari`; use `import "pkg/NAME"`.
-There is no version lock, and a package's code can do anything your program can.
+`aris.lock` pins exact commits (`aris update` refreshes them). A package's code can do anything your program can.
 
 ## Names
 Keywords and type names are reserved. Other built-in names can be reused; your definition wins.
@@ -182,5 +183,5 @@ Keywords and type names are reserved. Other built-in names can be reused; your d
 ## Performance notes
 Removing a map key takes constant time on average, and maps keep insertion order.
 `s ..= x` in a loop is fast when nothing else reads `s` inside that loop. Reading `s` there,
-or using `try` anywhere in the program, copies the string on each append; for large text,
+or putting a `try` inside the loop, copies the string on each append; for large text,
 collect the pieces in a list and `join` them.

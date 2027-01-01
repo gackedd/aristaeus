@@ -1,9 +1,9 @@
 ---
 name: aristaeus
-description: Write, run, debug and explain programs in Aristaeus 0.10, the user's own typed, Luau-style language (.ari files). Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
+description: Write, run, debug and explain programs in Aristaeus 0.11, the user's own typed, Luau-style language (.ari files). Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
 ---
 
-# Aristaeus 0.10
+# Aristaeus 0.11
 
 A general-purpose language: command line apps, files, JSON, web requests through curl,
 networking, and 2D and 3D games through raylib.

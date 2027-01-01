@@ -27,7 +27,7 @@ print(`Hello, {name}!`)
 | `aris build file.ari -o app` | make a standalone program |
 | `aris check file.ari [--json]` | report errors without running |
 | `aris new name` | start a project |
-| `aris add name git-url [tag]` / `aris install` | packages |
+| `aris add name git-url [tag]` / `aris install` / `aris update` | packages |
 | `aris version` | show the version |
 
 ## A small app: word counter

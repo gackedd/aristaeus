@@ -6,6 +6,17 @@ Aristaeus is young and has had no independent security audit. Don't use it to gu
 There is no sandbox. A program, including a package you import, can read and write any file you
 can, run other programs and open connections. Only run code you trust.
 
+## Packages
+`aris.lock` records the exact commit of every package, including dependencies. Commit it. Later
+installs use those commits even if a repository changes; `aris update` moves to the newest ones.
+Two different repositories using one package name is an error. The lock does not make a package
+safe: read what you add.
+
+## Other protections and limits
+- Map hashing uses SipHash with a fresh random key each run.
+- Programs started with `run` do not inherit your network connections.
+- `random` is predictable. Use `secure_random` for tokens and codes.
+
 ## Networking
 - `net_host(port)` accepts connections from this computer only.
 - `net_host_public(port)` accepts them from any machine that can reach yours.

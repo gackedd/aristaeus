@@ -77,12 +77,16 @@ t 'a 1 [2, 4] 3' 'fn first<T>(xs: [T]) -> T return xs[1] end\nfn map<T, U>(xs: [
 t 'argument must be T' 'fn same<T>(a: T, b: T) -> T return a end\nsame(1, "a")'
 t "can't tell" 'fn f<T>() end\nf()'
 t 'before a global' 'run()\nlet s = "x"\nfn run() let f = show\nf() end\nfn show() print(s) end'
-# projects and packages, using a local git repository as the source
+# projects and packages, using local git repositories as the source
 ARIS="$PWD/aris"
-if (cd "$T" && mkdir lib && cd lib && git init -q && echo 'fn shout(s: string) -> string return upper(s) end' > lib.ari \
-    && git add . && git -c user.email=t@t -c user.name=t commit -qm x && cd .. && "$ARIS" new app >/dev/null && cd app \
-    && "$ARIS" add loud "$T/lib" >/dev/null && printf 'import "pkg/loud"\nprint(shout("ok"))\n' > main.ari \
-    && [ "$("$ARIS" run main.ari)" = OK ] && rm -rf aris_packages && "$ARIS" install >/dev/null && [ "$("$ARIS" run main.ari)" = OK ])
+G() { git -c user.email=t@t -c user.name=t "$@"; }
+if (cd "$T" && mkdir lib2 && cd lib2 && git init -q && echo 'fn shout(s: string) -> string return upper(s) end' > lib.ari && G add . && G commit -qm one && cd .. \
+    && "$ARIS" new app >/dev/null && cd app && "$ARIS" add loud "$T/lib2" >/dev/null && printf 'import "pkg/loud"\nprint(shout("ok"))\n' > main.ari \
+    && [ "$("$ARIS" run main.ari)" = OK ] && grep -q "^loud " aris.lock \
+    && (cd ../lib2 && echo 'fn shout(s: string) -> string return "changed" end' > lib.ari && G commit -qam two) \
+    && rm -rf aris_packages && "$ARIS" install >/dev/null && [ "$("$ARIS" run main.ari)" = OK ] \
+    && "$ARIS" update >/dev/null && [ "$("$ARIS" run main.ari)" = changed ] \
+    && ! "$ARIS" add loud "$T/lib" >/dev/null 2>&1)
 then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL packages"; fi
 # namespaces
 printf 'let size = 2\nstruct Box\n  size: int\nend\nenum Hue Red, Blue end\nfn part(n: int) -> int return n * size end\nfn make() -> Box return Box(part(5)) end\nfn twice(n: int) -> int return n.part() end\n' > "$T/shapes.ari"
@@ -160,6 +164,18 @@ unset ARIS_GC_STRESS
 # well past the old limits on functions and globals
 { for i in $(seq 1 1500); do printf 'let g%s = %s\nfn f%s() -> int return g%s end\n' $i $i $i $i; done; echo 'print(f1500() + f1())'; } > "$T/big.ari"
 if [ "$(./aris run "$T/big.ari" 2>&1)" = 1501 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL big program"; fi
+# the reported bugs
+t 'loop ran 2 2' 'var n = 0\nfor i = 9223372036854775806, 9223372036854775807 do n += 1 end\nvar m = 0\nfor i = -9223372036854775807, -9223372036854775807 - 1, -1 do m += 1 end\nprint("loop ran", n, m)'
+printf '\000' > "$T/zero"
+t 'done 0 file is not text' "var e_ = \"\"\nfor i = 1, 2000 do try let x = read_file(\"$T/zero\") catch e e_ = e end end\nprint(\"done\", read_bytes(\"$T/zero\")[1], e_)"
+t "can't read file" 'print(len(read_bytes(".")))'
+t 'output is not text' 'let c, o = run("printf", ["ab\\\\0cd"])'
+t '0 [97, 0, 98]' 'let c, o = run_bytes("printf", ["a\\\\0b"])\nprint(c, o)'
+# a try must not change what an appending loop produces, including when an error interrupts it
+t 'aaa boom xx xx' 'var g = ""\nfn f() for i = 1, 5 do g ..= "x" if i == 2 then error("boom") end end end\nfn h() -> string\n var s = ""\n try for i = 1, 9 do s ..= "a" if i == 3 then error("boom") end end catch e return s .. " " .. e end\n return s\nend\nvar local_ = ""\ntry f() catch e end\ntry for i = 1, 4 do local_ ..= "x" if i == 2 then error("y") end end catch e end\nprint(h(), g, local_)'
+t '50 true' 'for i = 1, 50 do let x = secure_random(1, 6) check x >= 1 and x <= 6 end\nprint(50, secure_random(7, 7) == 7)'
+printf 'let a: int = ("x"\nfn f()\n  let = 2\nend\nfn g()\n  print(1 +)\nend\n' > "$T/syn.ari"
+if [ "$(./aris check "$T/syn.ari" 2>&1 | grep -c error:)" -ge 3 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL syntax errors: $(./aris check "$T/syn.ari" 2>&1)"; fi
 # two players: a host in the background and a second program that joins it
 cat > "$T/host.ari" <<'ARI'
 net_host(47123)

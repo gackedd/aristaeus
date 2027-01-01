@@ -18,7 +18,7 @@ static int reserved(const char *s) {
 }
 static int builtin(const char *s) {
   static const char *w[] = {"abs","min","max","clamp","sort","reverse","has","keys","remove","read_file","write_file","append_file",
-    "file_exists","insert","remove_at","slice","contains","get","run","print","len","push","pop","str","to_int","to_float","read_line","sqrt",0};
+    "file_exists","insert","remove_at","slice","contains","get","run","run_bytes","print","len","push","pop","str","to_int","to_float","read_line","sqrt",0};
   for (int i = 0; w[i]; i++) if (!strcmp(s, w[i])) return 1;
   return findnative(s) >= 0;
 }

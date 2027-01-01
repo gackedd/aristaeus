@@ -47,7 +47,7 @@ static const Native natives[] = {
   {"args","",'L',0}, {"env","s",'s',0}, {"exit","i",'v',0},
   {"error","s",'v',0}, {"net_host_public","i",'v',0}, {"ord","s",'i',0}, {"chr","i",'s',0}, {"list_dir","s",'L',0}, {"read_bytes","s",'I',0}, {"write_bytes","sI",'v',0}, {"input_ready","",'b',0},
   {"mouse_right","",'b',1}, {"mouse_clicked","",'b',1}, {"mouse_wheel","",'f',1}, {"text_font","ssffis",'v',1}, {"lerp","fff",'f',0}, {"parse_int","si",'i',0}, {"parse_float","sf",'f',0}, {"rgb","iii",'s',0},
-  {"line","ffffs",'v',1}, {"text_width","si",'i',1}, {"line3d","ffffffs",'v',1}, {"cylinder","ffffffs",'v',1}, {"model","sfffff",'v',1}, {"random","ii",'i',0},
+  {"line","ffffs",'v',1}, {"text_width","si",'i',1}, {"line3d","ffffffs",'v',1}, {"cylinder","ffffffs",'v',1}, {"model","sfffff",'v',1}, {"random","ii",'i',0}, {"secure_random","ii",'i',0},
   {"wait","f",'v',0}, {"clock_seconds","",'f',0},
   {"window","iis",'v',1}, {"running","",'b',1}, {"begin_frame","s",'v',1}, {"end_frame","",'v',1}, {"frame_time","",'f',1},
   {"sprite","siiiffff",'v',1},

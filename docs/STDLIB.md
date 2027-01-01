@@ -13,7 +13,8 @@
 | System | `args` `env` `exit` `run(program, args)` `clock_seconds` `wait` |
 | Errors | `error` `check` |
 
-`random` is not suitable for passwords or keys.
+`random` is predictable; use `secure_random(lo, hi)` for passwords, codes and tokens.
+`run` and `read_file` stop with an error on binary data; use `run_bytes` and `read_bytes`.
 
 ## Libraries
 Import from the `lib` folder.

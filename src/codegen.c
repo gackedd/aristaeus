@@ -154,7 +154,7 @@ static char *gen(Node *e) {
       return r; }
     if (!strcmp(o,"get")) { Type *m = x->type; a = gen(x); b = gen(x->next); char *z = conv(x->next->next, m->elem); r = temp(m->elem);
       out(&C, "{long long j=ari_find(%s,ARI_K(%s));%s=j<0?%s:((%s*)%s->vals->data)[j];}\n", a, b, r, z, ctype(m->elem), a); return r; }
-    if (!strcmp(o,"run")) { a = gen(x); b = gen(x->next); r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));%s->m1=ari_run(%s,%s,&%s->m0,%d);\n", r, r, r, a, b, r, l); return r; }
+    if (!strcmp(o,"run") || !strcmp(o,"run_bytes")) { a = gen(x); b = gen(x->next); r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));%s->m1=ari_%s(%s,%s,&%s->m0,%d);\n", r, r, r, o, a, b, r, l); return r; }
     if (!strcmp(o,"sort")) { a = gen(x); Type *el = x->type->elem; out(&C, "ari_sort(%s,%d);\n", a, el == &ti ? 0 : el == &tf ? 1 : 2); return 0; }
     if (!strcmp(o,"reverse")) { a = gen(x); out(&C, "ari_reverse(%s);\n", a); return 0; }
     int nat = findnative(o);
@@ -191,31 +191,35 @@ static void find_appends(Node *n, Sym **out_, int *count) {
     if (n->op == S_MATCH) { for (Node *c = n->b; c; c = c->next) find_appends(c->b, out_, count); find_appends(n->c, out_, count); } }
 }
 static int open_builders(Node *loop) {
-  Sym *c[16]; int n = 0, before = nbuilt; if (has_try) return before;   /* a catch could see the string mid-loop */
+  Sym *c[16]; int n = 0, before = nbuilt;
   find_appends(loop->b, c, &n);
   for (int i = 0; i < n; i++) { int blocked = 0, done = 0; for (int j = 0; j < nbuilt; j++) done |= built[j] == c[i];
     int uses = touches(loop->b, c[i], &blocked) + (loop->op == S_WHILE ? touches(loop->a, c[i], &blocked) : 0);
     if (!c[i]->global && !c[i]->live) blocked = 1;   /* declared inside the loop, so nothing builds up */
     if (done || blocked || uses || nbuilt >= 64) continue;
     int k = ++ntmp; built[nbuilt] = c[i]; bid[nbuilt++] = k;
-    out(&C, "Str b%d={0};sb_add(&b%d,%s);\n", k, k, var(c[i])); }
+    out(&C, "Bld b%d={0};b%d.target=(const char*volatile*)&%s;sb_add(&b%d.s,%s);b%d.prev=ari_bld;ari_bld=&b%d;\n", k, k, var(c[i]), k, var(c[i]), k, k); }
   return before;
 }
-static void close_builders(int before) { while (nbuilt > before) { nbuilt--; out(&C, "%s=b%d.p;\n", var(built[nbuilt]), bid[nbuilt]); } }
+static void close_builders(int before) { while (nbuilt > before) { nbuilt--; out(&C, "%s=b%d.s.p;ari_bld=b%d.prev;\n", var(built[nbuilt]), bid[nbuilt], bid[nbuilt]); } }
+static void body(Node *s);
+static int contains_try(Node *n) {
+  for (; n; n = n->next) if (n->op == S_TRY || contains_try(n->b) || contains_try(n->c) || (n->op == S_MATCH && contains_try(n->b))) return 1;
+  return 0; }
 static void body(Node *s) {
   for (; s; s = s->next) switch (s->op) {
     case S_LET: { char *v = conv(s->a, s->sym->type); s->sym->live = 1;
       if (s->sym->global) out(&C, "g%d=%s;\n", s->sym->id, v); else out(&C, "%s%s v%d=%s;\n", ctype(s->sym->type), vol(), s->sym->id, v); break; }
     case S_ASSIGN: { Node *l = s->a;
       if (l->op == E_NAME && s->b->op == E_BIN && !strcmp(s->b->s, "..") && s->b->a == l) { int j = 0; while (j < nbuilt && built[j] != l->sym) j++;
-        if (j < nbuilt) { char *v = gen(s->b->b); out(&C, "sb_add(&b%d,%s);\n", bid[j], v); break; } }
+        if (j < nbuilt) { char *v = gen(s->b->b); out(&C, "sb_add(&b%d.s,%s);\n", bid[j], v); break; } }
       if (l->op == E_NAME) { char *v = conv(s->b, l->type); out(&C, "%s=%s;\n", var(l->sym), v); }
       else if (l->op == E_FIELD) { char *a = gen(l->a), *v = conv(s->b, l->type); out(&C, "%s->m%d=%s;\n", a, l->fn, v); }
       else if (l->a->type->k == MAP) { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_put(%s,ARI_K(%s))=%s;\n", ctype(l->type), a, i, v); }
       else { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_at(%s,%s,%d)=%s;\n", ctype(l->type), a, i, s->line, v); }
       break; }
     case S_TRY: { int k = ++ntmp;
-      out(&C, "{Try h%d;h%d.prev=ari_top;h%d.depth=depth;ari_top=&h%d;\nif(!setjmp(h%d.j)){\n", k,k,k,k,k);
+      out(&C, "{Try h%d;h%d.prev=ari_top;h%d.depth=depth;h%d.bld=ari_bld;ari_top=&h%d;\nif(!setjmp(h%d.j)){\n", k,k,k,k,k,k);
       tryids[trydepth++] = k; body(s->b); trydepth--;
       out(&C, "ari_top=h%d.prev;\n}else{\nari_top=h%d.prev;depth=h%d.depth;\nconst char*%s v%d=ari_err;\n", k,k,k, vol(), s->sym->id);
       body(s->c); out(&C, "}}\n"); break; }
@@ -234,7 +238,7 @@ static void body(Node *s) {
     case S_WHILE: { out(&C, "{"); int bb = open_builders(s); out(&C, "for(;;){\n"); char *c = gen(s->a); out(&C, "if(!%s)break;\n", c); int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}\n"); close_builders(bb); out(&C, "}\n"); break; }
     case S_FOR: { char *a = gen(s->a), *z = gen(s->c), *d = s->d ? gen(s->d) : "1"; int k = ++ntmp;
       out(&C, "{long long s%d=%s;if(!s%d)ari_fail(\"loop step is 0\",%d);\n", k, d, k, s->line);
-      int bb = open_builders(s); out(&C, "for(long long i%d=%s;s%d>0?i%d<=%s:i%d>=%s;i%d+=s%d){long long v%d=i%d;\n", k, a, k, k, z, k, z, k, k, s->sym->id, k);
+      int bb = open_builders(s); out(&C, "for(long long i%d=%s,m%d=1;m%d&&(s%d>0?i%d<=%s:i%d>=%s);m%d=!(s%d>0?i%d>9223372036854775807LL-s%d:i%d<(-9223372036854775807LL-1)-s%d),i%d+=m%d?s%d:0){long long v%d=i%d;\n", k, a, k, k, k, k, z, k, z, k, k, k, k, k, k, k, k, k, s->sym->id, k);
       int save = looptry; looptry = trydepth; body(s->b); looptry = save; out(&C, "}\n"); close_builders(bb); out(&C, "}\n"); break; }
     case S_EACH: { char *a = gen(s->a); int k = ++ntmp; Type *c = s->a->type; out(&C, "{"); int bb = open_builders(s);
       if (c->k == MAP) { out(&C, "{List*l%d=ari_keys(%s);\nfor(long long i%d=1;i%d<=l%d->len;i%d++){%s%s v%d=*(%s*)ari_at(l%d,i%d,%d);\n", k, a, k, k, k, k, ctype(c->key), vol(), s->sym->id, ctype(c->key), k, k, s->line);
@@ -283,9 +287,13 @@ static void compile(void) {
     const char *body[] = {"None", ",", "Some", "(", "T", ")", "end"};
     for (int i = 0; i < 7; i++) addtok(i == 1 || i == 3 || i == 5 ? T_PUNCT : T_NAME, body[i], strlen(body[i]), 0);
     addtok(T_EOF, "end of file", 11, 0); }
-  for (int i = 0; i < ntok; i++) if (toks[i].kind == T_NAME && !strcmp(toks[i].s, "try")) has_try = 1;
+  jmp_buf syntax; volatile int item = 0;
+  if (setjmp(syntax)) {   /* skip to the next unindented fn, struct or enum and keep looking */
+    nest = half = ntparams = 0; pos = item + 1;
+    while (toks[pos].kind != T_EOF && !(toks[pos].bol && (is("fn") || is("struct") || is("enum")))) pos++; }
+  recover = &syntax;
   while (toks[pos].kind != T_EOF) {
-    int line = LINE;
+    int line = LINE; item = pos;
     nglobals_seen = 0; for (Node *s = head.next; s; s = s->next) nglobals_seen += s->op == S_LET;
     if (is("enum") || is("struct")) { int isenum = is("enum"); pos++; char *name = ident(); int g = findgen(name);
       if (g >= 0) { while (!is("end")) pos++; pos++; template_of(g); continue; }   /* reading the template checks its syntax */
@@ -301,6 +309,7 @@ static void compile(void) {
     f->body = block(); need("end");
     ntparams = 0; fns[nfn++].at = nglobals_seen;
   }
+  recover = 0; if (nerrors) exit(1);
   for (int i = 0; i < nlambda; i++) { Lambda *l = &lambdas[i]; if (nfn >= MAXF) die(l->line, "too many functions");
     Fn *f = &fns[nfn]; f->name = "(anonymous)"; f->line = l->line; f->n = l->n; f->ret = l->ret; f->body = l->body; f->at = l->at;
     for (int k = 0; k < l->n; k++) { f->pn[k] = l->pn[k]; f->pt[k] = l->pt[k]; }
@@ -349,6 +358,7 @@ static void compile(void) {
     out(&C, f->n || f->lambda ? ")" : "void)");
     if (!def) { out(&C, ";\n"); continue; }
     cur = k; out(&C, "{\nif(++depth>50000)ari_fail(\"recursion too deep\",%d);\n", f->line);
+    has_try = contains_try(f->body);
     for (int c = 0; c < f->ncap; c++) { out(&C, "%s%s v%d=((struct E%d*)self)->c%d;\n", ctype(f->caps[c]->type), vol(), f->caps[c]->id, k, c); f->caps[c]->live = 0; }
     body(f->body);
     out(&C, f->ret == &tv ? "depth--;\n}\n" : "__builtin_unreachable();\n}\n");
@@ -360,7 +370,7 @@ static void compile(void) {
     out(&C, ");}\nstatic const Clo fv%d={(void*)w%d};\n", i, i); }
   out(&C, "static void ari_roots(void){\nari_mark((uintptr_t)ari_err);\n");
   for (Sym *y = globals; y; y = y->next) if (y->type->k >= STR) out(&C, "ari_mark((uintptr_t)g%d);\n", y->id);
-  out(&C, "}\n__attribute__((noinline)) static void ari_main(void){\n"); body(head.next);
+  out(&C, "}\n__attribute__((noinline)) static void ari_main(void){\n"); has_try = contains_try(head.next); body(head.next);
   out(&C, "}\nint main(int argc,char**argv){ari_argc=argc;ari_argv=argv;ari_bottom=(char*)__builtin_frame_address(0);ari_stress=getenv(\"ARIS_GC_STRESS\")!=0;ari_main();return 0;}\n");
   Buf all = {0}; out(&all, "%.*s%s%s%s", (int)mark, C.s, HP.s ? HP.s : "", H.s ? H.s : "", C.s + mark); C = all;
 }

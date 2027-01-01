@@ -1,0 +1,7 @@
+fn build(n: int) -> string
+  var s = ""
+  for i = 1, n do s ..= "x" end
+  return s
+end
+print(len(build(200000)))
+try error("unrelated") catch e end

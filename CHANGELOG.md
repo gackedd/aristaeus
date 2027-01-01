@@ -1,4 +1,9 @@
 # Changelog
+## 0.11.0
+Fixed: an unrelated `try` slowing string building; undefined behaviour in loops ending at the
+largest int; file handles leaking on failed reads; silent results from reading a folder and from
+zero bytes in program output. Added `aris.lock`, `aris update`, `secure_random`, `run_bytes`,
+keyed map hashing, private sockets, and several syntax errors per run.
 ## 0.10.0
 Closures. All type errors reported together. Much higher size limits. Map removal is fast and
 maps keep their order. Faster appends in loops and faster garbage collection.

@@ -7,9 +7,12 @@
 #include <setjmp.h>
 typedef struct{long long len,cap;size_t size;char*data;}List;static int depth;
 typedef struct Clo{void*code;}Clo;
-typedef struct Try{jmp_buf j;struct Try*prev;int depth;}Try;static Try*ari_top;static const char*ari_err;
+typedef struct{char*p;size_t n,cap;}Str;
+/* a loop that collects appends registers here, so an error can hand the partial string back */
+typedef struct Bld{Str s;const char*volatile*target;struct Bld*prev;}Bld;static Bld*ari_bld;
+typedef struct Try{jmp_buf j;struct Try*prev;int depth;Bld*bld;}Try;static Try*ari_top;static const char*ari_err;
 static const char*ari_dup(const char*s,size_t n);
-static void ari_fail(const char*m,int l){if(ari_top){ari_err="out of memory";if(strcmp(m,ari_err))ari_err=ari_dup(m,strlen(m));longjmp(ari_top->j,1);}fflush(stdout);if(l)fprintf(stderr,"runtime error, %s:%d: %s\n",ari_files[l>>20],l&0xFFFFF,m);else fprintf(stderr,"runtime error: %s\n",m);exit(1);}
+static void ari_fail(const char*m,int l){if(ari_top){ari_err="out of memory";if(strcmp(m,ari_err))ari_err=ari_dup(m,strlen(m));while(ari_bld!=ari_top->bld){*ari_bld->target=ari_bld->s.p;ari_bld=ari_bld->prev;}longjmp(ari_top->j,1);}fflush(stdout);if(l)fprintf(stderr,"runtime error, %s:%d: %s\n",ari_files[l>>20],l&0xFFFFF,m);else fprintf(stderr,"runtime error: %s\n",m);exit(1);}
 /* conservative mark-and-sweep collector: roots are the stack, registers and globals */
 typedef struct{char*p;size_t n;int mark;}Obj;
 static Obj*objs;static size_t nobj,capobj,*todo,ntodo,live,limit=1<<22;static char*ari_bottom;static int ari_stress;
@@ -58,15 +61,23 @@ static long long ari_parse_i(const char*s,int l){char*e;errno=0;long long v=strt
 static double ari_parse_f(const char*s,int l){char*e;double v=strtod(s,&e);if(e==s||*e)ari_fail("not a float",l);return v;}
 static long long ari_trunc(double v,int l){if(!(v>=-9.2e18&&v<=9.2e18))ari_fail("float too big for int",l);return (long long)v;}
 static const char*ari_read(void){size_t n=0,c=64;char*s=malloc(c);int ch;if(!s)ari_fail("out of memory",0);
- while((ch=getchar())!=EOF&&ch!='\n'){if(n+2>c){s=realloc(s,c*=2);if(!s)ari_fail("out of memory",0);}s[n++]=ch;}
+ while((ch=getchar())!=EOF&&ch!='\n'){if(!ch){free(s);ari_fail("input contains a zero byte",0);}if(n+2>c){s=realloc(s,c*=2);if(!s)ari_fail("out of memory",0);}s[n++]=ch;}
  const char*r=ari_dup(s,n);free(s);return r;}
 
 /* ---------- maps: string or int keys, hash index over two lists ---------- */
 /* slot: 0 empty, -1 removed, otherwise entry number + 1. gone[i] marks a removed entry. */
 typedef struct{List*keys,*vals,*gone;long long*slot;size_t nslot;int ints;long long dead;}Map;
 #define ARI_K(x) _Generic((x),long long:(uint64_t)(x),const char*:(uint64_t)(uintptr_t)(x))
-static size_t ari_slot(Map*m,uint64_t k){size_t h=1469598103u;
- if(m->ints)h=(size_t)((k^(k>>29))*0xBF58476D1CE4E5B9ULL>>17);else for(const char*s=(const char*)(uintptr_t)k;*s;s++)h=(h^(unsigned char)*s)*16777619u;
+static uint64_t ari_seed[2];
+static void ari_entropy(void*p,size_t n){FILE*f=fopen("/dev/urandom","rb");size_t got=f?fread(p,1,n,f):0;if(f)fclose(f);if(got!=n)ari_fail("no source of random numbers",0);}
+#define ROT(x,b) (((x)<<(b))|((x)>>(64-(b))))
+#define SIP do{a+=b;b=ROT(b,13);b^=a;a=ROT(a,32);c+=d;d=ROT(d,16);d^=c;a+=d;d=ROT(d,21);d^=a;c+=b;b=ROT(b,17);b^=c;c=ROT(c,32);}while(0)
+static uint64_t ari_siphash(const unsigned char*p,size_t n){if(!ari_seed[0]&&!ari_seed[1])ari_entropy(ari_seed,16);
+ uint64_t a=ari_seed[0]^0x736f6d6570736575ULL,b=ari_seed[1]^0x646f72616e646f6dULL,c=ari_seed[0]^0x6c7967656e657261ULL,d=ari_seed[1]^0x7465646279746573ULL,m=0;
+ size_t i=0;for(;i+8<=n;i+=8){memcpy(&m,p+i,8);d^=m;SIP;SIP;a^=m;}
+ m=(uint64_t)n<<56;for(size_t j=0;i+j<n;j++)m|=(uint64_t)p[i+j]<<(8*j);d^=m;SIP;SIP;a^=m;c^=0xff;SIP;SIP;SIP;SIP;return a^b^c^d;}
+static size_t ari_slot(Map*m,uint64_t k){size_t h;
+ if(m->ints)h=ari_siphash((const unsigned char*)&k,8);else{const char*s=(const char*)(uintptr_t)k;h=ari_siphash((const unsigned char*)s,strlen(s));}
  size_t i=h&(m->nslot-1);
  while(m->slot[i]){if(m->slot[i]<0){i=(i+1)&(m->nslot-1);continue;}uint64_t o=((uint64_t*)m->keys->data)[m->slot[i]-1];if(m->ints?o==k:!strcmp((const char*)(uintptr_t)o,(const char*)(uintptr_t)k))break;i=(i+1)&(m->nslot-1);}return i;}
 static void ari_index(Map*m,size_t n){long long*s=ari_gc(n*sizeof*s);m->slot=s;m->nslot=n;
@@ -88,10 +99,13 @@ static void ari_remove(Map*m,uint64_t k){size_t at=ari_slot(m,k);long long i=m->
 static List*ari_keys(Map*m){ari_compact(m);List*x=ari_new(8);for(long long i=0;i<m->keys->len;i++){uint64_t k=((uint64_t*)m->keys->data)[i];*(uint64_t*)ari_push(x)=k;}return x;}
 
 /* ---------- files ---------- */
-static const char*ari_read_file(const char*path,int l){FILE*f=fopen(path,"rb");if(!f)ari_fail("can't open file",l);
- size_t n=0,c=4096;char*s=malloc(c);int ch;if(!s)ari_fail("out of memory",l);
- while((ch=fgetc(f))!=EOF){if(!ch)ari_fail("file is not text",l);if(n+2>c){s=realloc(s,c*=2);if(!s)ari_fail("out of memory",l);}s[n++]=ch;}
- if(ferror(f))ari_fail("can't read file",l);fclose(f);const char*r=ari_dup(s,n);free(s);return r;}
+/* reads a whole file; the handle is closed before any error is raised */
+static char*ari_slurp(const char*path,size_t*len,int l){FILE*f=fopen(path,"rb");if(!f)ari_fail("can't open file",l);
+ size_t n=0,c=4096,k;char*s=malloc(c);if(!s){fclose(f);ari_fail("out of memory",l);}
+ while((k=fread(s+n,1,c-n,f))>0){n+=k;if(n==c){if(c>=(size_t)1<<31){free(s);fclose(f);ari_fail("file is too large",l);}char*t=realloc(s,c*=2);if(!t){free(s);fclose(f);ari_fail("out of memory",l);}s=t;}}
+ int bad=ferror(f);fclose(f);if(bad){free(s);ari_fail("can't read file (is it a folder?)",l);}*len=n;return s;}
+static const char*ari_read_file(const char*path,int l){size_t n;char*s=ari_slurp(path,&n,l);
+ if(memchr(s,0,n)){free(s);ari_fail("file is not text (use read_bytes)",l);}const char*r=ari_dup(s,n);free(s);return r;}
 static void ari_write(const char*path,const char*text,const char*mode,int l){FILE*f=fopen(path,mode);if(!f)ari_fail("can't open file for writing",l);
  int bad=fputs(text,f)<0;if(fclose(f)||bad)ari_fail("can't write file",l);}
 static _Bool ari_exists(const char*path){FILE*f=fopen(path,"rb");if(f)fclose(f);return f!=0;}
@@ -111,13 +125,13 @@ static long long ari_random(long long lo,long long hi,int l){static unsigned lon
 #include <sys/socket.h>
 #include <netinet/in.h>
 static int net_server=-1,net_peer=-1;static char net_buf[65536];static size_t net_len;
-static void ari_net_setup(int fd){fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK);signal(SIGPIPE,SIG_IGN);}
+static void ari_net_setup(int fd){fcntl(fd,F_SETFD,FD_CLOEXEC);fcntl(fd,F_SETFL,fcntl(fd,F_GETFL,0)|O_NONBLOCK);signal(SIGPIPE,SIG_IGN);}
 static void ari_net_drop(void){if(net_peer>=0)close(net_peer);net_peer=-1;net_len=0;}
 static void ari_net_accept(void){if(net_peer<0&&net_server>=0){net_peer=accept(net_server,0,0);if(net_peer>=0)ari_net_setup(net_peer);}}
 static void ari_listen(long long port,unsigned long addr,int l){if(port<1||port>65535)ari_fail("bad port",l);if(net_server>=0)ari_fail("already hosting",l);
  net_server=socket(AF_INET,SOCK_STREAM,0);int yes=1;setsockopt(net_server,SOL_SOCKET,SO_REUSEADDR,&yes,sizeof yes);
  struct sockaddr_in a={0};a.sin_family=AF_INET;a.sin_port=htons(port);a.sin_addr.s_addr=htonl(addr);
- if(net_server<0||bind(net_server,(struct sockaddr*)&a,sizeof a)||listen(net_server,1))ari_fail("could not host on that port",l);ari_net_setup(net_server);}
+ if(net_server<0||bind(net_server,(struct sockaddr*)&a,sizeof a)||listen(net_server,1)){if(net_server>=0)close(net_server);net_server=-1;ari_fail("could not host on that port",l);}ari_net_setup(net_server);}
 static void ari_net_host(long long port,int l){ari_listen(port,INADDR_LOOPBACK,l);}
 static void ari_net_host_public(long long port,int l){ari_listen(port,INADDR_ANY,l);}
 static _Bool ari_net_join(const char*host,long long port,int l){if(port<1||port>65535)ari_fail("bad port",l);ari_net_drop();
@@ -132,7 +146,7 @@ static const char*ari_net_receive(int l){ari_net_accept();
  if(net_peer>=0&&net_len<sizeof net_buf){ssize_t k=recv(net_peer,net_buf+net_len,sizeof net_buf-net_len,0);
   if(k>0)net_len+=k;else if(k==0||(errno!=EAGAIN&&errno!=EWOULDBLOCK)){if(!memchr(net_buf,'\n',net_len))ari_net_drop();}}
  char*e=memchr(net_buf,'\n',net_len);if(!e){if(net_len==sizeof net_buf)ari_net_drop();(void)l;return "";}   /* an oversized message drops that peer, not the program */
- size_t n=e-net_buf;const char*m=ari_dup(net_buf,n);net_len-=n+1;memmove(net_buf,e+1,net_len);return m;}
+ size_t n=e-net_buf;if(memchr(net_buf,0,n)){ari_net_drop();return "";}const char*m=ari_dup(net_buf,n);net_len-=n+1;memmove(net_buf,e+1,net_len);return m;}
 static void ari_wait(double s,int l){(void)l;if(s>0){struct timespec t={(time_t)s,(long)((s-(time_t)s)*1e9)};nanosleep(&t,0);}}
 
 /* ---------- strings, lists and the outside world ---------- */
@@ -171,7 +185,6 @@ static const char*ari_rgb(long long r,long long g,long long b,int l){if(r<0||r>2
  char t[8];snprintf(t,8,"#%02x%02x%02x",(int)r,(int)g,(int)b);return ari_dup(t,7);}
 
 /* ---------- building text for print and str ---------- */
-typedef struct{char*p;size_t n,cap;}Str;
 static void sb(Str*s,const char*t){size_t k=strlen(t);if(s->n+k+1>s->cap){size_t c=(s->n+k+1)*2;char*p=ari_gc(c);if(s->n)memcpy(p,s->p,s->n);s->p=p;s->cap=c;}
  memcpy(s->p+s->n,t,k+1);s->n+=k;if(s->n>(1<<24))ari_fail("value is too large to print",0);}
 static void sb_add(Str*s,const char*t){size_t k=strlen(t);if(s->n+k+1>s->cap){size_t c=(s->n+k+1)*2;char*p=ari_gc(c);if(s->n)memcpy(p,s->p,s->n);s->p=p;s->cap=c;}
@@ -192,16 +205,25 @@ static long long ari_ord(const char*s,int l){if(!*s)ari_fail("ord of an empty st
 static const char*ari_chr(long long c,int l){if(c<1||c>255)ari_fail("chr needs 1 to 255",l);char t=c;return ari_dup(&t,1);}
 static List*ari_list_dir(const char*path,int l){DIR*d=opendir(path);if(!d)ari_fail("can't open folder",l);List*x=ari_new(sizeof(char*));struct dirent*e;
  while((e=readdir(d)))if(strcmp(e->d_name,".")&&strcmp(e->d_name,".."))ari_keep(x,ari_dup(e->d_name,strlen(e->d_name)));closedir(d);ari_sort(x,2);return x;}
-static List*ari_read_bytes(const char*path,int l){FILE*f=fopen(path,"rb");if(!f)ari_fail("can't open file",l);List*x=ari_new(8);int c;
- while((c=fgetc(f))!=EOF)*(long long*)ari_push(x)=c;fclose(f);return x;}
+static List*ari_read_bytes(const char*path,int l){size_t n;unsigned char*s=(unsigned char*)ari_slurp(path,&n,l);
+ List*x=ari_new(8);for(size_t i=0;i<n;i++)*(long long*)ari_push(x)=s[i];free(s);return x;}
 static void ari_write_bytes(const char*path,List*x,int l){for(long long i=0;i<x->len;i++){long long v=((long long*)x->data)[i];if(v<0||v>255)ari_fail("bytes go from 0 to 255",l);}
  FILE*f=fopen(path,"wb");if(!f)ari_fail("can't open file for writing",l);int bad=0;for(long long i=0;i<x->len;i++)bad|=fputc((int)((long long*)x->data)[i],f)==EOF;
  if(fclose(f)||bad)ari_fail("can't write file",l);}
 static _Bool ari_input_ready(int l){(void)l;static int set;if(!set){setvbuf(stdin,0,_IONBF,0);set=1;}struct pollfd p={0,POLLIN,0};return poll(&p,1,0)>0;}
 /* runs a program directly (no shell) and collects what it prints */
-static const char*ari_run(const char*prog,List*args,long long*code,int l){int fd[2];if(args->len>62)ari_fail("too many arguments",l);
+static char*ari_capture(const char*prog,List*args,size_t*len,long long*code,int l){int fd[2];if(args->len>62)ari_fail("too many arguments",l);
  char*av[64];av[0]=(char*)prog;for(long long i=0;i<args->len;i++)av[i+1]=((char**)args->data)[i];av[args->len+1]=0;
- fflush(stdout);if(pipe(fd))ari_fail("can't run program",l);pid_t p=fork();if(p<0)ari_fail("can't run program",l);
+ fflush(stdout);if(pipe(fd))ari_fail("can't run program",l);pid_t p=fork();if(p<0){close(fd[0]);close(fd[1]);ari_fail("can't run program",l);}
  if(!p){dup2(fd[1],1);close(fd[0]);close(fd[1]);execvp(prog,av);_exit(127);}close(fd[1]);
- Str s={0};sb(&s,"");char buf[4097];ssize_t k;while((k=read(fd[0],buf,4096))>0){buf[k]=0;sb(&s,buf);}close(fd[0]);
- int st;waitpid(p,&st,0);*code=WIFEXITED(st)?WEXITSTATUS(st):-1;return s.p;}
+ size_t n=0,c=4096;char*s=malloc(c);ssize_t k=0;int over=!s;
+ while(!over&&(k=read(fd[0],s+n,c-n))>0){n+=k;if(n==c){char*t=c<((size_t)1<<30)?realloc(s,c*2):0;if(!t)over=1;else{s=t;c*=2;}}}
+ close(fd[0]);int st;waitpid(p,&st,0);*code=WIFEXITED(st)?WEXITSTATUS(st):-1;
+ if(over||k<0){free(s);ari_fail("could not collect the program's output",l);}*len=n;return s;}
+static const char*ari_run(const char*prog,List*args,long long*code,int l){size_t n;char*s=ari_capture(prog,args,&n,code,l);
+ if(memchr(s,0,n)){free(s);ari_fail("program output is not text (use run_bytes)",l);}const char*r=ari_dup(s,n);free(s);return r;}
+static List*ari_run_bytes(const char*prog,List*args,long long*code,int l){size_t n;unsigned char*s=(unsigned char*)ari_capture(prog,args,&n,code,l);
+ List*x=ari_new(8);for(size_t i=0;i<n;i++)*(long long*)ari_push(x)=s[i];free(s);return x;}
+static long long ari_secure_random(long long lo,long long hi,int l){if(hi<lo)ari_fail("secure_random: high is below low",l);
+ unsigned long long span=(unsigned long long)hi-(unsigned long long)lo+1,v;do ari_entropy(&v,8);while(span&&v<(0-span)%span);
+ return (long long)((unsigned long long)lo+(span?v%span:v));}

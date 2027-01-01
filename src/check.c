@@ -161,7 +161,7 @@ static Type *call(Node *e) {
   if (!strcmp(f, "slice")) { ARGS(3); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "slice needs a list (use substring for text)"); expect(a->next, &ti, "start"); expect(a->next->next, &ti, "end"); return t; }
   if (!strcmp(f, "contains")) { ARGS(2); Type *t = check(a, 0); if (t != &ts && t->k != LIST) die(e->line, "contains needs a string or list"); expect(a->next, t == &ts ? &ts : t->elem, "searched value"); return &tb; }
   if (!strcmp(f, "get")) { ARGS(3); Type *t = check(a, 0); if (t->k != MAP) die(e->line, "get needs a map"); expect(a->next, t->key, "key"); expect(a->next->next, t->elem, "fallback"); return t->elem; }
-  if (!strcmp(f, "run")) { ARGS(2); expect(a, &ts, "program"); expect(a->next, listof(&ts), "arguments"); Type *r[2] = {&ti, &ts}; return tupletype(2, r); }
+  if (!strcmp(f, "run") || !strcmp(f, "run_bytes")) { ARGS(2); expect(a, &ts, "program"); expect(a->next, listof(&ts), "arguments"); Type *r[2] = {&ti, f[3] ? listof(&ti) : &ts}; return tupletype(2, r); }
   if (!strcmp(f, "sort") || !strcmp(f, "reverse")) { ARGS(1); Type *t = check(a, 0);
     if (t->k != LIST || (*f=='s' && !num(t->elem) && t->elem != &ts)) die(e->line, "%s needs a list%s", f, *f=='s' ? " of numbers or strings" : ""); return &tv; }
   int nat = findnative(f);
