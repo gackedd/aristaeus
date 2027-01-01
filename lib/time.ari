@@ -1,0 +1,30 @@
+-- Dates and times:  import "lib/time.ari" as time
+-- A time is a count of seconds since 1970 (UTC).
+extern "time_shim.c" fn at_now() -> int
+extern "time_shim.c" fn at_format(t: int, format: string, utc: bool) -> string
+extern "time_shim.c" fn at_part(t: int, which: int, utc: bool) -> int
+extern "time_shim.c" fn at_parse(text: string) -> int
+
+struct Date
+  year: int
+  month: int
+  day: int
+  hour: int
+  minute: int
+  second: int
+  weekday: int    -- 0 is Sunday
+end
+
+fn now() -> int return at_now() end
+fn format(t: int, pattern: string) -> string return at_format(t, pattern, false) end
+fn format_utc(t: int, pattern: string) -> string return at_format(t, pattern, true) end
+fn date_utc(t: int) -> Date
+  return Date(at_part(t, 0, true), at_part(t, 1, true), at_part(t, 2, true), at_part(t, 3, true), at_part(t, 4, true), at_part(t, 5, true), at_part(t, 6, true))
+end
+
+-- "2026-03-09 14:05:00" in UTC
+fn parse_utc(text: string) -> Option<int>
+  let t = at_parse(text)
+  if t == -1 then return Option.None end
+  return Option.Some(t)
+end

@@ -45,7 +45,7 @@ static const Native natives[] = {
   {"find","ss",'i',0}, {"replace","sss",'s',0}, {"substring","sii",'s',0}, {"starts_with","ss",'b',0}, {"ends_with","ss",'b',0},
   {"sin","f",'f',0}, {"cos","f",'f',0}, {"atan2","ff",'f',0}, {"pow","ff",'f',0}, {"floor","f",'i',0}, {"ceil","f",'i',0}, {"round","f",'i',0},
   {"args","",'L',0}, {"env","s",'s',0}, {"exit","i",'v',0},
-  {"error","s",'v',0}, {"net_host_public","i",'v',0}, {"ord","s",'i',0}, {"chr","i",'s',0}, {"list_dir","s",'L',0}, {"read_bytes","s",'I',0}, {"write_bytes","sI",'v',0}, {"input_ready","",'b',0},
+  {"error","s",'v',0}, {"is_null","p",'b',0}, {"null_ptr","",'p',0}, {"net_host_public","i",'v',0}, {"ord","s",'i',0}, {"chr","i",'s',0}, {"list_dir","s",'L',0}, {"read_bytes","s",'I',0}, {"write_bytes","sI",'v',0}, {"input_ready","",'b',0},
   {"mouse_right","",'b',1}, {"mouse_clicked","",'b',1}, {"mouse_wheel","",'f',1}, {"text_font","ssffis",'v',1}, {"lerp","fff",'f',0}, {"parse_int","si",'i',0}, {"parse_float","sf",'f',0}, {"rgb","iii",'s',0},
   {"line","ffffs",'v',1}, {"text_width","si",'i',1}, {"line3d","ffffffs",'v',1}, {"cylinder","ffffffs",'v',1}, {"model","sfffff",'v',1}, {"random","ii",'i',0}, {"secure_random","ii",'i',0},
   {"wait","f",'v',0}, {"clock_seconds","",'f',0},
@@ -62,7 +62,7 @@ static int findnative(const char *s) { for (int i = 0; i < (int)(sizeof natives 
 /* ---------- types ---------- */
 typedef struct Type Type;
 struct Type { int k; Type *elem, *list, *map; char *name, *cname; int sid, nf; char *field[128]; Type *ft[128]; int tuple; Type *key, *imap; int boxed, base, ntargs; Type *targs[4]; Type **vt[128]; int vn[128]; };
-enum { VOID, INT, FLOAT, BOOL, STR, LIST, STRUCT, MAP, ENUM, FUNC, PARAM };
+enum { VOID, INT, FLOAT, BOOL, STR, LIST, STRUCT, MAP, ENUM, FUNC, PARAM, PTR };
 #define MAXS 8192
 static Type *structs[MAXS]; static int nstruct;
 typedef struct { char *name; int kind, ntp, body, boxed; char *tp[4]; } Gen;   /* struct Name<T> or enum Name<T> */
@@ -71,6 +71,12 @@ static Gen gens[MAXGEN]; static int ngen;
 static int findgen(const char *s) { for (int i = 0; i < ngen; i++) if (!strcmp(gens[i].name, s)) return i; return -1; }
 static Type *findstruct(const char *s) { for (int i = 0; i < nstruct; i++) if (!strcmp(structs[i]->name, s)) return structs[i]; return 0; }
 static Type poison={VOID,0,0}; static Type tv={VOID,0,0}, ti={INT,0,0}, tf={FLOAT,0,0}, tb={BOOL,0,0}, ts={STR,0,0};
+/* what the program asks of C: headers, functions, libraries and extra source files */
+#define MAXEXT 2048
+typedef struct { int fn, n, line; const char *cname, *header; Type *pt[32], *ret; } Extern;
+static Extern externs[MAXEXT]; static int nexterns;
+static char *libs[128], *csources[128]; static int nlibs, ncsources;
+static Type tptr={PTR,0,0};
 static Type *listof(Type *e) { if (!e->list) { e->list = mem(sizeof(Type)); e->list->k = LIST; e->list->elem = e; } return e->list; }
 static Type *mapof(Type *key, Type *e) { Type **slot = key->k == INT ? &e->imap : &e->map;
   if (!*slot) { *slot = mem(sizeof(Type)); (*slot)->k = MAP; (*slot)->elem = e; (*slot)->key = key; } return *slot; }
@@ -97,6 +103,7 @@ static int generic(Type *t) { if (t->k == PARAM) return 1;
   if (t->k == FUNC) { FnType *f = (FnType*)t; for (int i = 0; i < f->n; i++) if (generic(f->arg[i])) return 1; return generic(f->ret); } return 0; }
 static const char *tname(Type *t) {
   static const char *n[] = {"nothing","int","float","bool","string","","[]"};
+  if (t->k == PTR) return "ptr";
   if (t->k == STRUCT || t->k == ENUM || t->k == PARAM) return t->name;
   if (t->k == FUNC) { FnType *f = (FnType*)t; Buf b = {0}; out(&b, "fn(");
     for (int i = 0; i < f->n; i++) out(&b, "%s%s", i ? ", " : "", tname(f->arg[i]));
@@ -107,6 +114,6 @@ static const char *tname(Type *t) {
 }
 static const char *ctype(Type *t) {
   static const char *n[] = {"void","long long","double","_Bool","const char*","List*","List*"};
-  return t->k == ENUM ? (t->boxed ? t->cname : "int") : t->k == FUNC ? t->cname : t->k == MAP ? "Map*" : t->k == STRUCT ? t->cname : n[t->k];
+  return t->k == PTR ? "void*" : t->k == ENUM ? (t->boxed ? t->cname : "int") : t->k == FUNC ? t->cname : t->k == MAP ? "Map*" : t->k == STRUCT ? t->cname : n[t->k];
 }
 

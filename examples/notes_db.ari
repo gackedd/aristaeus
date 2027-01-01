@@ -1,0 +1,16 @@
+-- A notes program backed by SQLite:  aris run examples/notes_db.ari add "buy honey"
+import "../lib/sqlite.ari" as db
+import "../lib/time.ari" as time
+
+let store = db.open("notes.db")
+db.query(store, "create table if not exists notes (body text, made integer)", [])
+
+let words = args()
+if len(words) == 2 and words[1] == "add" then
+  db.query(store, "insert into notes values (?, ?)", [words[2], str(time.now())])
+end
+
+for row in db.query(store, "select body, made from notes order by made", []) do
+  print(time.format(to_int(row[2]), "%Y-%m-%d %H:%M"), row[1])
+end
+db.close(store)

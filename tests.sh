@@ -211,6 +211,29 @@ then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL package tags and checks
 export ARIS_GC_STRESS=1
 t '400 400' 'var m: {string: int} = {}\nvar found = 0\nfor i = 1, 400 do\n m["k" .. str(i)] = i\n if has(m, "k" .. str(i)) and not has(m, "z" .. str(i)) and m["k" .. str(i)] == i then found += 1 end\nend\nprint(len(m), found)'
 unset ARIS_GC_STRESS
+# calling C: a system library, a linked library, and a C file of your own
+t '3.0 5' 'extern "math.h" fn cbrt(x: float) -> float\nextern "stdlib.h" fn abs(x: int) -> int\nprint(cbrt(27), abs(-5))'
+t 'true 5' 'link "z"\nextern "zlib.h" fn zlibVersion() -> string\nextern "string.h" fn strlen(s: string) -> int\nprint(len(zlibVersion()) > 0, strlen("hello"))'
+printf '#include <stdlib.h>\nstatic int hits;\nvoid *box(long long v) { long long *p = malloc(8); *p = v; return p; }\nlong long unbox(void *p) { return *(long long *)p; }\nconst char *greet(const char *who) { hits++; return who; }\nconst char *nothing(void) { return 0; }\n' > "$T/mine.c"
+t '42 bee false true' 'extern "mine.c" fn box(v: int) -> ptr\nextern "mine.c" fn unbox(p: ptr) -> int\nextern "mine.c" fn greet(who: string) -> string\nlet b = box(42)\nlet f = greet\nprint(unbox(b), f("bee"), is_null(b), is_null(null_ptr()))'
+t 'returned no string' 'extern "mine.c" fn nothing() -> string\nprint(nothing())'
+t 'C declaration failed' 'extern "math.h" fn no_such_function(x: int) -> int\nprint(no_such_function(1))'
+t 'C functions take' 'extern fn f(x: [int])'
+t 'bad library name' 'link "-evil"'
+t 'bad header name' 'extern "a.h> int x;" fn f()'
+cp lib/time.ari lib/time_shim.c lib/tcp.ari lib/tcp_shim.c lib/sqlite.ari lib/sqlite_shim.c "$T/"
+t '2026-03-09 14:05 2026 1 true' 'import "time.ari" as time\nmatch time.parse_utc("2026-03-09 14:05:00")\ncase Option.Some(x) then\n print(time.format_utc(x, "%Y-%m-%d %H:%M"), time.date_utc(x).year, time.date_utc(x).weekday, time.parse_utc("nope") == Option.None)\ncase Option.None then end'
+t 'hi there|yo closed' 'import "tcp.ari" as tcp\nlet s = tcp.listen(47555)\nlet a = tcp.connect("127.0.0.1", 47555)\nlet b = tcp.connect("127.0.0.1", 47555)\nfn text(g: tcp.Got) -> string\n match g\n case tcp.Got.Line(x) then return x\n case tcp.Got.Nothing then return "nothing"\n case tcp.Got.Closed then return "closed"\n end\nend\nvar got: [string] = []\ntcp.send_line(a, "hi there")\ntcp.send_line(b, "yo")\nfor i = 1, 2 do\n match tcp.accept(s, 1000)\n case Option.Some(c) then push(got, text(tcp.receive(c, 1000)))\n case Option.None then end\nend\nlet gone = tcp.connect("127.0.0.1", 47555)\nmatch tcp.accept(s, 1000)\ncase Option.Some(c) then\n tcp.close(gone)\n print(join(got, "|"), text(tcp.receive(c, 1000)))\ncase Option.None then end'
+# SQLite, against the installed library
+SQL=$(ldconfig -p 2>/dev/null | awk '/libsqlite3\.so\.0 /{print $NF; exit}')
+if [ -f /usr/include/sqlite3.h ] || [ -n "$SQL" ]; then
+  if [ ! -f /usr/include/sqlite3.h ]; then ln -sf "$SQL" "$T/libsqlite3.so"; export C_INCLUDE_PATH="$PWD/tests_c" LIBRARY_PATH="$T"; fi
+  t 'Ann 1 O'"'"'Hara; drop table p 2 bad SQL' "import \"sqlite.ari\" as db\\nlet d = db.open(\"$T/t.db\")\\ndb.query(d, \"create table p (name text, n integer)\", [])\\ndb.query(d, \"insert into p values (?, ?)\", [\"Ann\", \"1\"])\\ndb.query(d, \"insert into p values (?, ?)\", [\"O'Hara; drop table p\", \"2\"])\\nfor r in db.query(d, \"select * from p order by n\", []) do print(r[1], r[2]) end\\ntry db.query(d, \"select 1; drop table p\", []) catch e print(substring(e, 1, 7)) end\\ndb.close(d)"
+  unset C_INCLUDE_PATH LIBRARY_PATH
+fi
+# tasks run side by side and hand back a string
+t 'a1 a2 a3 caught: no such task 200000' 'fn job(i: int) -> fn() -> string return fn() -> string wait(0.2) return "a" .. str(i) end end\nlet start = clock_seconds()\nvar ts: [int] = []\nfor i = 1, 3 do push(ts, spawn(job(i))) end\nvar out: [string] = []\nfor h in ts do push(out, await(h)) end\ncheck clock_seconds() - start < 0.55\ntry print(await(ts[1])) catch e\n let big = spawn(fn() -> string\n  var s = ""\n  for i = 1, 200000 do s ..= "x" end\n  return s\n end)\n print(join(out, " "), "caught:", substring(e, 1, 12), len(await(big)))\nend'
+t 'inside the task' 'let h = spawn(fn() -> string error("inside the task") return "" end)\nprint(await(h))'
 # two players: a host in the background and a second program that joins it
 cat > "$T/host.ari" <<'ARI'
 net_host(47123)

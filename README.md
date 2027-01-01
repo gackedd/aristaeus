@@ -23,6 +23,8 @@ print(`{len(bees)} hives made {total} jars`)
 - Structs, lists, maps, string interpolation, `x.f()` call style
 - try/catch, enums with exhaustive match, generic functions, function values
 - A git-based package manager (`aris add`) and VS Code highlighting
+- Calls C libraries with `extern`; SQLite, dates and TCP libraries included
+- Parallel tasks
 - Imports, files, command line arguments, two-player networking
 - Garbage collection
 - Optional 2D graphics, sound and basic 3D through [raylib](https://www.raylib.com)
@@ -49,7 +51,7 @@ sh tests.sh
 Copy `editor/vscode` to `~/.vscode/extensions/aristaeus` and restart VS Code.
 
 ## Status
-Version 0.12, early and changing. Graphics have only been tested against a stand-in for raylib.
+Version 0.13, early and changing. Graphics have only been tested against a stand-in for raylib.
 
 ## License
 MIT

@@ -18,7 +18,7 @@ static int reserved(const char *s) {
 }
 static int builtin(const char *s) {
   static const char *w[] = {"abs","min","max","clamp","sort","reverse","has","keys","remove","read_file","write_file","append_file",
-    "file_exists","insert","remove_at","slice","contains","get","run","run_bytes","print","len","push","pop","str","to_int","to_float","read_line","sqrt",0};
+    "file_exists","insert","remove_at","slice","contains","get","run","run_bytes","spawn","await","print","len","push","pop","str","to_int","to_float","read_line","sqrt",0};
   for (int i = 0; w[i]; i++) if (!strcmp(s, w[i])) return 1;
   return findnative(s) >= 0;
 }
@@ -47,6 +47,7 @@ static Type *ptype(void) {
   if (eat("float")) return &tf;
   if (eat("bool")) return &tb;
   if (eat("string")) return &ts;
+  if (is("ptr") && !findstruct("ptr")) { pos++; return &tptr; }
   Type *u = findstruct(PEEK); if (u) { pos++; return u; }
   int g = findgen(PEEK);
   if (g >= 0) { pos++; need("<"); Type *a[4]; int n = 0; DEEPER(); do { if (n >= gens[g].ntp) die(LINE, "too many type arguments"); a[n++] = ptype(); } while (eat(",")); close_angle(); nest--;

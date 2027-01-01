@@ -1,0 +1,56 @@
+-- TCP servers and clients with any number of connections:  import "lib/tcp.ari" as tcp
+-- Text is sent as lines. There is no encryption.
+extern "tcp_shim.c" fn an_listen(port: int, everyone: bool) -> int
+extern "tcp_shim.c" fn an_accept(server: int, wait_ms: int) -> int
+extern "tcp_shim.c" fn an_connect(host: string, port: int) -> int
+extern "tcp_shim.c" fn an_next(conn: int, wait_ms: int) -> int
+extern "tcp_shim.c" fn an_line(conn: int) -> string
+extern "tcp_shim.c" fn an_send(conn: int, text: string) -> bool
+extern "tcp_shim.c" fn an_close(conn: int)
+
+enum Got
+  Line(string),
+  Nothing,
+  Closed
+end
+
+-- listen on this computer only, or (listen_public) for any machine that can reach it
+fn listen(port: int) -> int
+  let s = an_listen(port, false)
+  if s < 0 then error(`can't listen on port {port}`) end
+  return s
+end
+
+fn listen_public(port: int) -> int
+  let s = an_listen(port, true)
+  if s < 0 then error(`can't listen on port {port}`) end
+  return s
+end
+
+-- a new connection, or None if nobody arrived in time
+fn accept(server: int, wait_ms: int) -> Option<int>
+  let c = an_accept(server, wait_ms)
+  if c < 0 then return Option.None end
+  return Option.Some(c)
+end
+
+fn connect(host: string, port: int) -> int
+  let c = an_connect(host, port)
+  if c < 0 then error(`can't connect to {host}:{port}`) end
+  return c
+end
+
+fn receive(conn: int, wait_ms: int) -> Got
+  let state = an_next(conn, wait_ms)
+  if state == 1 then return Got.Line(an_line(conn)) end
+  if state == 0 then return Got.Nothing end
+  return Got.Closed
+end
+
+fn send_line(conn: int, text: string) -> bool
+  return an_send(conn, text .. "\n")
+end
+
+fn close(conn: int)
+  an_close(conn)
+end

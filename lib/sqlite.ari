@@ -1,0 +1,55 @@
+-- SQLite databases:  import "lib/sqlite.ari" as db
+-- Needs SQLite's development package (Ubuntu: libsqlite3-dev).
+link "sqlite3"
+extern "sqlite_shim.c" fn aq_open(path: string) -> ptr
+extern "sqlite_shim.c" fn aq_close(db: ptr)
+extern "sqlite_shim.c" fn aq_error(db: ptr) -> string
+extern "sqlite_shim.c" fn aq_prepare(db: ptr, sql: string) -> ptr
+extern "sqlite_shim.c" fn aq_bind(stmt: ptr, i: int, value: string) -> bool
+extern "sqlite_shim.c" fn aq_params(stmt: ptr) -> int
+extern "sqlite_shim.c" fn aq_step(stmt: ptr) -> int
+extern "sqlite_shim.c" fn aq_columns(stmt: ptr) -> int
+extern "sqlite_shim.c" fn aq_column(stmt: ptr, i: int) -> string
+extern "sqlite_shim.c" fn aq_finish(stmt: ptr)
+
+fn open(path: string) -> ptr
+  let db = aq_open(path)
+  if is_null(db) then error("can't open database " .. path) end
+  return db
+end
+
+fn close(db: ptr)
+  aq_close(db)
+end
+
+-- Runs one statement. Put values in `params` and `?` in the SQL; never paste user input into SQL.
+-- Every value comes back as text, and NULL comes back as "".
+fn query(db: ptr, sql: string, params: [string]) -> [[string]]
+  let stmt = aq_prepare(db, sql)
+  if is_null(stmt) then error(`bad SQL (one statement only): {aq_error(db)}`) end
+  if aq_params(stmt) ~= len(params) then
+    aq_finish(stmt)
+    error("the number of ? marks and values differ")
+  end
+  for i, value in params do
+    if not aq_bind(stmt, i, value) then
+      aq_finish(stmt)
+      error(aq_error(db))
+    end
+  end
+  var rows: [[string]] = []
+  while true do
+    let state = aq_step(stmt)
+    if state == 0 then break end
+    if state < 0 then
+      let problem = aq_error(db)
+      aq_finish(stmt)
+      error(problem)
+    end
+    var row: [string] = []
+    for i = 0, aq_columns(stmt) - 1 do push(row, aq_column(stmt, i)) end
+    push(rows, row)
+  end
+  aq_finish(stmt)
+  return rows
+end

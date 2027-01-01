@@ -1,0 +1,30 @@
+-- A chat room for any number of people:  aris run examples/chat_server.ari
+-- Join from another terminal with:  nc 127.0.0.1 5000
+import "../lib/tcp.ari" as tcp
+
+let server = tcp.listen(5000)
+var people: {int: string} = {}
+print("listening on 5000")
+
+fn broadcast(people: {int: string}, text: string)
+  for person, _name in people do tcp.send_line(person, text) end
+end
+
+while true do
+  match tcp.accept(server, 20)
+  case Option.Some(conn) then
+    people[conn] = `guest{conn}`
+    broadcast(people, people[conn] .. " joined")
+  case Option.None then
+  end
+  for conn, name in people do
+    match tcp.receive(conn, 0)
+    case tcp.Got.Line(text) then broadcast(people, name .. ": " .. trim(text))
+    case tcp.Got.Closed then
+      tcp.close(conn)
+      remove(people, conn)
+      broadcast(people, name .. " left")
+    case tcp.Got.Nothing then
+    end
+  end
+end

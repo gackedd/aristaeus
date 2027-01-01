@@ -156,6 +156,9 @@ static Type *call(Node *e) {
     if (o->k == STRUCT) for (int k = 0; k < o->nf; k++) if (!strcmp(o->field[k], f) && o->ft[k]->k == FUNC) { e->decl = o; e->fn = k; return indirect(e, o->ft[k], a->next); } }
   if (!strcmp(f, "abs") || !strcmp(f, "min") || !strcmp(f, "max") || !strcmp(f, "clamp")) { ARGS((*f=='a' ? 1 : *f=='c' ? 3 : 2)); int fl = 0;
     for (; a; a = a->next) { Type *t = check(a, 0); if (!num(t)) die(a->line, "%s needs numbers", f); fl |= t == &tf; } return fl ? &tf : &ti; }
+  if (!strcmp(f, "spawn")) { ARGS(1); Type *w = fntype(0, 0 ? 0 : (Type*[1]){0}, &ts); Type *t = check(a, w);
+    if (t != w) die(e->line, "spawn needs a function like fn() -> string, got %s", tname(t)); return &ti; }
+  if (!strcmp(f, "await")) { ARGS(1); expect(a, &ti, "task"); return &ts; }
   if (!strcmp(f, "insert")) { ARGS(3); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "insert needs a list"); expect(a->next, &ti, "position"); expect(a->next->next, t->elem, "inserted value"); return &tv; }
   if (!strcmp(f, "remove_at")) { ARGS(2); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "remove_at needs a list"); expect(a->next, &ti, "position"); return t->elem; }
   if (!strcmp(f, "slice")) { ARGS(3); Type *t = check(a, 0); if (t->k != LIST) die(e->line, "slice needs a list (use substring for text)"); expect(a->next, &ti, "start"); expect(a->next->next, &ti, "end"); return t; }
@@ -166,9 +169,9 @@ static Type *call(Node *e) {
     if (t->k != LIST || (*f=='s' && !num(t->elem) && t->elem != &ts)) die(e->line, "%s needs a list%s", f, *f=='s' ? " of numbers or strings" : ""); return &tv; }
   int nat = findnative(f);
   if (nat >= 0) { const Native *x = &natives[nat]; ARGS((int)strlen(x->args));
-    for (int k = 0; a; a = a->next, k++) { char c = x->args[k]; expect(a, c=='I'?listof(&ti):c=='L'?listof(&ts):c=='i'?&ti:c=='f'?&tf:c=='s'?&ts:&tb, "argument"); }
+    for (int k = 0; a; a = a->next, k++) { char c = x->args[k]; expect(a, c=='p'?&tptr:c=='I'?listof(&ti):c=='L'?listof(&ts):c=='i'?&ti:c=='f'?&tf:c=='s'?&ts:&tb, "argument"); }
     if (x->gfx) uses_gfx = 1;
-    return x->ret=='I'?listof(&ti):x->ret=='L'?listof(&ts):x->ret=='i'?&ti:x->ret=='f'?&tf:x->ret=='s'?&ts:x->ret=='b'?&tb:&tv; }
+    return x->ret=='p'?&tptr:x->ret=='I'?listof(&ti):x->ret=='L'?listof(&ts):x->ret=='i'?&ti:x->ret=='f'?&tf:x->ret=='s'?&ts:x->ret=='b'?&tb:&tv; }
   die(e->line, "unknown function '%s'", f); return 0;
 }
 static void check_lambda(int i);

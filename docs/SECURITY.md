@@ -6,6 +6,10 @@ Aristaeus is young and has had no independent security audit. Don't use it to gu
 There is no sandbox. A program, including a package you import, can read and write any file you
 can, run other programs and open connections. Only run code you trust.
 
+## C code
+`extern` runs native code with no checks at all. None of Aristaeus's bounds or overflow checks
+apply inside it, and a package can ship its own C files. Read them as carefully as the rest.
+
 ## Packages
 `aris.lock` records each package's address, tag, commit and a SHA-256 of its files, including
 dependencies. Commit it. `aris install` refuses a package whose files have changed, and

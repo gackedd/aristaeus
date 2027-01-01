@@ -156,6 +156,8 @@ static char *gen(Node *e) {
     if (!strcmp(o,"get")) { Type *m = x->type; a = gen(x); b = gen(x->next); char *z = conv(x->next->next, m->elem); r = temp(m->elem);
       out(&C, "{long long j=ari_find(%s,ARI_K(%s));%s=j<0?%s:((%s*)%s->vals->data)[j];}\n", a, b, r, z, ctype(m->elem), a); return r; }
     if (!strcmp(o,"run") || !strcmp(o,"run_bytes")) { a = gen(x); b = gen(x->next); r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));%s->m1=ari_%s(%s,%s,&%s->m0,%d);\n", r, r, r, o, a, b, r, l); return r; }
+    if (!strcmp(o,"spawn")) { a = gen(x); r = temp(&ti); out(&C, "%s=ari_spawn(%s,%d);\n", r, a, l); return r; }
+    if (!strcmp(o,"await")) { a = gen(x); r = temp(&ts); out(&C, "%s=ari_await(%s,%d);\n", r, a, l); return r; }
     if (!strcmp(o,"sort")) { a = gen(x); Type *el = x->type->elem; out(&C, "ari_sort(%s,%d);\n", a, el == &ti ? 0 : el == &tf ? 1 : 2); return 0; }
     if (!strcmp(o,"reverse")) { a = gen(x); out(&C, "ari_reverse(%s);\n", a); return 0; }
     int nat = findnative(o);
@@ -276,6 +278,43 @@ static const char *GFX =
 #include "gfx_str.h"
 ;
 
+static void declare_extern(int line, Node *top) {
+  const char *header = toks[pos].kind == T_STR ? toks[pos++].s : 0; need("fn");
+  if (nfn >= MAXF || nexterns >= MAXEXT) die(line, "too many functions");
+  Fn *f = &fns[nfn]; Extern *x = &externs[nexterns];
+  char *name = ident(); if (findfn(name) >= 0 || findstruct(name)) die(line, "'%s' is declared twice", name);
+  const char *dot = strrchr(name, '.'); x->cname = dot ? dot + 1 : name; x->line = line; x->fn = nfn; x->header = header;
+  f->name = name; f->line = line; f->ret = &tv; need("(");
+  while (!eat(")")) { if (f->n >= 32) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n] = ptype();
+    Type *t = f->pt[f->n]; if (!(t == &ti || t == &tf || t == &tb || t == &ts || t == &tptr)) die(line, "C functions take int, float, bool, string or ptr");
+    x->pt[f->n] = t; f->n++; if (!is(")")) need(","); }
+  if (eat("->")) f->ret = ptype();
+  Type *r = f->ret; if (!(r == &tv || r == &ti || r == &tf || r == &tb || r == &ts || r == &tptr)) die(line, "C functions return int, float, bool, string, ptr or nothing");
+  x->n = f->n; x->ret = r;
+  if (header) {
+    if (!*header || strspn(header, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_./+-") != strlen(header)) die(line, "bad header name");
+    size_t n = strlen(header);
+    if (n > 2 && !strcmp(header + n - 2, ".c")) {   /* a C file of your own, found next to the .ari file */
+      const char *from = files[line >> 20], *slash = strrchr(from, '/'); Buf full = {0};
+      if (slash && header[0] != '/') out(&full, "%.*s", (int)(slash - from + 1), from); out(&full, "%s%s", slash || header[0] == '/' ? "" : "./", header);
+      int i = 0; while (i < ncsources && strcmp(csources[i], full.s)) i++;
+      if (i == ncsources) { if (ncsources >= 128) die(line, "too many C files"); csources[ncsources++] = full.s; }
+      x->header = 0; } }
+  nexterns++; f->body = 0; f->at = 0; for (Node *s = top; s; s = s->next) f->at += s->op == S_LET; nfn++;
+  fns[nfn-1].lambda = 0; fns[nfn-1].checked = 2;   /* 2 marks a C function: there is no body to check */
+}
+/* the C side is a separate file, so headers can't clash with the names in the program */
+static const char *cabi(Type *t) { return t == &ti ? "long long" : t == &tf ? "double" : t == &tb ? "_Bool" : t == &ts ? "const char*" : t == &tptr ? "void*" : "void"; }
+static Buf E;
+static void emit_externs(void) {
+  if (!nexterns) return;
+  for (int i = 0; i < nexterns; i++) if (externs[i].header) { int seen = 0; for (int j = 0; j < i; j++) seen |= externs[j].header && !strcmp(externs[j].header, externs[i].header);
+    if (!seen) out(&E, "#include <%s>\n", externs[i].header); }
+  for (int i = 0; i < nexterns; i++) { Extern *x = &externs[i];
+    if (!x->header) { out(&E, "extern %s %s(", cabi(x->ret), x->cname); for (int p = 0; p < x->n; p++) out(&E, "%s%s", p?",":"", cabi(x->pt[p])); out(&E, x->n ? ");\n" : "void);\n"); }
+    out(&E, "%s ariw%d(", cabi(x->ret), x->fn); for (int p = 0; p < x->n; p++) out(&E, "%s%s a%d", p?",":"", cabi(x->pt[p]), p); out(&E, x->n ? "){" : "void){");
+    out(&E, "%s%s(", x->ret == &tv ? "" : "return ", x->cname); for (int p = 0; p < x->n; p++) out(&E, "%sa%d", p?",":"", p); out(&E, ");}\n"); }
+}
 static void compile(void) {
   Node head = {0}, *tail = &head;
   /* pass 1: parse; record every signature so call order doesn't matter */
@@ -309,6 +348,10 @@ static void compile(void) {
     if (is("enum") || is("struct")) { int isenum = is("enum"); pos++; char *name = ident(); int g = findgen(name);
       if (g >= 0) { while (!is("end")) pos++; pos++; template_of(g); continue; }   /* reading the template checks its syntax */
       if (isenum) enum_body(findstruct(name)); else struct_body(findstruct(name)); continue; }
+    if (is("link") && toks[pos+1].kind == T_STR) { pos++; const char *n = toks[pos++].s;
+      if (!*n || *n == '-' || strspn(n, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-") != strlen(n)) die(line, "bad library name");
+      int i = 0; while (i < nlibs && strcmp(libs[i], n)) i++; if (i == nlibs) { if (nlibs >= 128) die(line, "too many libraries"); libs[nlibs++] = (char*)n; } continue; }
+    if (is("extern") && (toks[pos+1].kind == T_STR || !strcmp(toks[pos+1].s, "fn"))) { pos++; declare_extern(line, head.next); continue; }
     if (!eat("fn")) { tail = tail->next = stmt(); while (tail->next) tail = tail->next; continue; }
     if (nfn >= MAXF) die(line, "too many functions");
     Fn *f = &fns[nfn]; char *name = ident(); if (findstruct(name) || findgen(name) >= 0) die(line, "'%s' is already a type", name); if (findfn(name) >= 0) die(line, "function '%s' is declared twice", name);
@@ -331,7 +374,7 @@ static void compile(void) {
   stmts(head.next);
   Sym *globals = scope;
   for (cur = 0; cur < nfn; cur++) {
-    Fn *f = &fns[cur]; if (f->ntp || f->lambda) continue; scope = globals; while (scope && scope->id >= f->at) scope = scope->next;
+    Fn *f = &fns[cur]; if (f->ntp || f->lambda || f->checked == 2) { if (f->checked == 2) { depth = 1; for (int i = 0; i < f->n; i++) f->params[i] = declare(f->pn[i], f->pt[i], 0, f->line); scope = globals; } continue; } scope = globals; while (scope && scope->id >= f->at) scope = scope->next;
     depth = 1; for (int i = 0; i < f->n; i++) f->params[i] = declare(f->pn[i], f->pt[i], 0, f->line);
     stmts(f->body);
     jmp_buf missing; if (setjmp(missing)) { recover = &top; continue; } recover = &missing;
@@ -360,6 +403,9 @@ static void compile(void) {
   for (int i = 0; i < nfn; i++) { Fn *f = &fns[i];
     if (f->lambda && f->checked) { out(&C, "struct E%d{void*code;", i); for (int k = 0; k < f->ncap; k++) out(&C, "%s c%d;", ctype(f->caps[k]->type), k); out(&C, "};\n"); }
     if (f->asvalue) out(&C, "static const Clo fv%d;\n", i); }
+  for (int i = 0; i < nexterns; i++) { Extern *x = &externs[i]; out(&C, "%s ariw%d(", cabi(x->ret), x->fn);
+    for (int p = 0; p < x->n; p++) out(&C, "%s%s", p?",":"", cabi(x->pt[p])); out(&C, x->n ? ");\n" : "void);\n"); }
+  emit_externs();
   size_t mark = C.n;
   for (int i = 0; i <= 2 * nfn - 1; i++) {
     int k = i % nfn; Fn *f = &fns[k]; int def = i >= nfn; if (f->ntp || (f->lambda && !f->checked)) continue;
@@ -368,7 +414,13 @@ static void compile(void) {
     for (int p = 0; p < f->n; p++) out(&C, "%s%s v%d", p?",":"", ctype(f->pt[p]), f->params[p]->id);
     out(&C, f->n || f->lambda ? ")" : "void)");
     if (!def) { out(&C, ";\n"); continue; }
-    cur = k; out(&C, "{\nif(++depth>50000)ari_fail(\"recursion too deep\",%d);\n", f->line);
+    cur = k;
+    if (f->checked == 2) {
+      out(&C, "{\n"); if (f->ret == &ts) out(&C, "const char*r=ariw%d(", k); else out(&C, "%sariw%d(", f->ret == &tv ? "" : "return ", k);
+      for (int p = 0; p < f->n; p++) out(&C, "%sv%d", p?",":"", f->params[p]->id); out(&C, ");\n");
+      if (f->ret == &ts) out(&C, "if(!r)ari_fail(\"a C function returned no string\",%d);return ari_dup(r,strlen(r));\n", f->line);
+      out(&C, "}\n"); continue; }
+    out(&C, "{\nif(++depth>50000)ari_fail(\"recursion too deep\",%d);\n", f->line);
     has_try = contains_try(f->body);
     for (int c = 0; c < f->ncap; c++) { out(&C, "%s%s v%d=((struct E%d*)self)->c%d;\n", ctype(f->caps[c]->type), vol(), f->caps[c]->id, k, c); f->caps[c]->live = 0; }
     body(f->body);

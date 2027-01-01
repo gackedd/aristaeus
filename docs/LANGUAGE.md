@@ -22,6 +22,7 @@ print(name, count, len(empty))
 | `{string: T}`, `{int: T}` | map |
 | `(A, B)` | several values |
 | `fn(A) -> B` | function |
+| `ptr` | a pointer owned by C code |
 
 Lists, maps and structs are shared, not copied, when passed around.
 
@@ -186,3 +187,24 @@ Removing a map key takes constant time on average, and maps keep insertion order
 `s ..= x` in a loop is fast when nothing else reads `s` inside that loop. Reading `s` there,
 or putting a `try` inside the loop, copies the string on each append; for large text,
 collect the pieces in a list and `join` them.
+
+## Tasks
+`spawn(f)` starts a `fn() -> string` in a separate process and `await(task)` returns its result.
+Tasks run at the same time on separate cores. Each gets a copy of the program's memory, so
+changes it makes are not seen by anyone else: send results back in the string (JSON works well).
+An error inside a task is raised by `await`. Await every task. Linux, macOS and WSL only.
+```lua
+fn job(n: int) -> fn() -> string
+  return fn() -> string
+    var total = 0
+    for i = 1, n do total += i end
+    return str(total)
+  end
+end
+let a = spawn(job(1000000))
+let b = spawn(job(2000000))
+print(await(a), await(b))
+```
+
+## Calling C
+`link` and `extern` call C libraries. See [C.md](C.md).

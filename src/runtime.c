@@ -235,3 +235,22 @@ static long long ari_secure_random(long long lo,long long hi,int l){if(hi<lo)ari
  unsigned long long span=(unsigned long long)hi-(unsigned long long)lo+1,v;do ari_entropy(&v,8);while(span&&v<(0-span)%span);
  return (long long)((unsigned long long)lo+(span?v%span:v));}
 static void ari_forget_hashes(void){memset(ari_hashes,0,sizeof ari_hashes);}
+/* ---------- tasks: each runs in its own process, so nothing is shared and nothing can race ---------- */
+#define MAXTASKS 256
+static struct{pid_t pid;int fd;}ari_tasks[MAXTASKS];
+static _Bool ari_is_null(void*p,int l){(void)l;return !p;}
+static void*ari_null_ptr(int l){(void)l;return 0;}
+static void ari_send_all(int fd,const char*p,size_t n){while(n){ssize_t k=write(fd,p,n);if(k<=0)_exit(1);p+=k;n-=k;}}
+static long long ari_spawn(Clo*f,int l){int h=0;while(h<MAXTASKS&&ari_tasks[h].pid)h++;if(h==MAXTASKS)ari_fail("too many tasks are waiting to be awaited",l);
+ int fd[2];if(pipe(fd))ari_fail("can't start a task",l);fflush(stdout);pid_t p=fork();if(p<0){close(fd[0]);close(fd[1]);ari_fail("can't start a task",l);}
+ if(!p){close(fd[0]);for(int i=0;i<MAXTASKS;i++)if(ari_tasks[i].pid){close(ari_tasks[i].fd);ari_tasks[i].pid=0;}
+  Try t;t.prev=0;t.depth=depth;t.bld=ari_bld;ari_top=&t;const char*r;char ok='+';
+  if(!setjmp(t.j))r=((const char*(*)(Clo*))f->code)(f);else{ok='-';r=ari_err;}
+  fflush(stdout);ari_send_all(fd[1],&ok,1);ari_send_all(fd[1],r,strlen(r));_exit(0);}
+ close(fd[1]);fcntl(fd[0],F_SETFD,FD_CLOEXEC);ari_tasks[h].pid=p;ari_tasks[h].fd=fd[0];return h+1;}
+static const char*ari_await(long long h,int l){if(h<1||h>MAXTASKS||!ari_tasks[h-1].pid)ari_fail("no such task (each can be awaited once)",l);
+ int fd=ari_tasks[h-1].fd;pid_t p=ari_tasks[h-1].pid;size_t n=0,c=4096;char*s=malloc(c);ssize_t k=0;int over=!s;
+ while(!over&&(k=read(fd,s+n,c-n))>0){n+=k;if(n==c){char*t=c<((size_t)1<<30)?realloc(s,c*2):0;if(!t)over=1;else{s=t;c*=2;}}}
+ close(fd);int st;waitpid(p,&st,0);ari_tasks[h-1].pid=0;
+ if(over||k<0||!n||!WIFEXITED(st)||WEXITSTATUS(st)){free(s);ari_fail("a task stopped without a result",l);}
+ const char*r=ari_dup(s+1,n-1);int failed=s[0]=='-';free(s);if(failed)ari_fail(r,l);return r;}

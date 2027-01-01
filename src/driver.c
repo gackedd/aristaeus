@@ -5,7 +5,7 @@ static int spawn(char *const argv[]) {
 }
 int main(int argc, char **argv) {
   const char *cmd = 0, *o = 0; char *rest[64] = {0}; int nrest = 0;
-  if (argc == 2 && !strcmp(argv[1], "version")) { puts("Aristaeus 0.12.0"); return 0; }
+  if (argc == 2 && !strcmp(argv[1], "version")) { puts("Aristaeus 0.13.0"); return 0; }
   if (argc == 3 && !strcmp(argv[1], "new")) return new_project(argv[2]);
   if (argc == 2 && !strcmp(argv[1], "install")) return install();
   if (argc == 2 && !strcmp(argv[1], "update")) return update();
@@ -24,15 +24,30 @@ int main(int argc, char **argv) {
   FILE *c = fopen(cfile, "w"); if (!c) die(0, "can't write temp file"); fputs(C.s, c); fclose(c);
   int build = !strcmp(cmd, "build"); const char *target = build ? (o ? o : "a.out") : exe;
   char *cc = getenv("CC"); if (!cc) cc = "cc";
-  char *args[] = {cc, "-O2", "-fwrapv", "-w", cfile, "-o", (char*)target, "-lm", uses_gfx ? "-lraylib" : 0, 0};
+  char efile[64], eobj[64]; snprintf(efile, 64, "%s/ext.c", dir); snprintf(eobj, 64, "%s/ext.o", dir);
+  int r = 0;
+  if (nexterns) { FILE *x = fopen(efile, "w"); if (!x) die(0, "can't write temp file"); fputs(E.s, x); fclose(x);
+    char *strict[] = {cc, "-O2", "-fwrapv", "-Werror=implicit-function-declaration", "-Werror=int-conversion", "-Werror=incompatible-pointer-types",
 #ifdef __APPLE__
-  char *mac[] = {cc, "-O2", "-fwrapv", "-w", "-I/opt/homebrew/include", cfile, "-o", (char*)target, "-L/opt/homebrew/lib", "-lm", uses_gfx ? "-lraylib" : 0, 0};
-  int r = spawn(uses_gfx ? mac : args);
-#else
-  int r = spawn(args);
+      "-I/opt/homebrew/include",
 #endif
+      "-c", efile, "-o", eobj, 0};
+    r = spawn(strict);
+    if (r) fprintf(stderr, "a C declaration failed to compile: check the extern name, header and types (is the library's development package installed?)\n"); }
+  char *args[600]; int n = 0;
+  args[n++] = cc; args[n++] = "-O2"; args[n++] = "-fwrapv"; args[n++] = "-w";
+#ifdef __APPLE__
+  args[n++] = "-I/opt/homebrew/include"; args[n++] = "-L/opt/homebrew/lib";
+#endif
+  args[n++] = cfile; if (nexterns) args[n++] = eobj;
+  for (int i = 0; i < ncsources; i++) args[n++] = csources[i];
+  args[n++] = "-o"; args[n++] = (char*)target;
+  for (int i = 0; i < nlibs; i++) { Buf b = {0}; out(&b, "-l%s", libs[i]); args[n++] = b.s; }
+  if (uses_gfx) args[n++] = "-lraylib";
+  args[n++] = "-lm"; args[n] = 0;
+  if (!r) r = spawn(args);
   if (!r && !build) { rest[0] = exe; r = spawn(rest); }
-  unlink(cfile); unlink(exe); rmdir(dir);
+  unlink(cfile); unlink(exe); if (nexterns) { unlink(efile); unlink(eobj); } rmdir(dir);
   if (r && build) die(0, "C compiler failed");
   if (r && uses_gfx) fputs("note: graphics programs need raylib installed (see docs/GRAPHICS.md)\n", stderr);
   return r;

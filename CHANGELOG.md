@@ -1,4 +1,8 @@
 # Changelog
+## 0.13.0
+`extern` and `link` to call C libraries and your own C files, the `ptr` type, parallel tasks with
+`spawn` and `await`, and libraries for SQLite, dates and times, and multi-connection TCP.
+New built-ins: `spawn`, `await`, `is_null`, `null_ptr`.
 ## 0.12.0
 Fixed: compiler crash on tuples passed to unknown functions or read by field; changed package
 tags being ignored; a failed update removing packages; relative package paths; `+=` on entries
