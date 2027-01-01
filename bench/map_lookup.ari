@@ -1,0 +1,13 @@
+var m: {string: int} = {}
+var ids: {int: int} = {}
+var words: [string] = []
+for i = 1, 1000 do
+  push(words, "key" .. str(i))
+  m[words[i]] = i
+  ids[i] = i
+end
+var total = 0
+for round = 1, 2000 do
+  for i = 1, 1000 do total += m[words[i]] + ids[i] end
+end
+print(total)

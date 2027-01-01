@@ -1,4 +1,8 @@
 # Changelog
+## 0.12.0
+Fixed: compiler crash on tuples passed to unknown functions or read by field; changed package
+tags being ignored; a failed update removing packages; relative package paths; `+=` on entries
+indexed by an expression. `aris.lock` now records tags and file contents. Faster map lookups.
 ## 0.11.0
 Fixed: an unrelated `try` slowing string building; undefined behaviour in loops ending at the
 largest int; file handles leaking on failed reads; silent results from reading a folder and from

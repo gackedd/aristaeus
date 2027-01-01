@@ -81,6 +81,7 @@ static char *gen(Node *e) {
     else if (e->a->type == &ts) out(&C, "%s=ari_char(%s,%s,%d);\n", r, a, b, l);
     else out(&C, "%s=*(%s*)ari_at(%s,%s,%d);\n", r, ctype(e->type), a, b, l);
     return r;
+  case E_TEMP: return e->s;   /* a part of an assignment target, already computed */
   case E_ENUM: { r = temp(e->type); if (!e->type->boxed) { out(&C, "%s=%d;\n", r, e->fn); return r; }
     out(&C, "%s=ari_gc(sizeof(*%s));%s->tag=%d;\n", r, r, r, e->fn); int k = 0;
     for (Node *x = e->a; x; x = x->next, k++) { a = conv(x, e->type->vt[e->fn][k]); out(&C, "%s->a%d_%d=%s;\n", r, e->fn, k, a); } return r; }
@@ -213,6 +214,16 @@ static void body(Node *s) {
     case S_ASSIGN: { Node *l = s->a;
       if (l->op == E_NAME && s->b->op == E_BIN && !strcmp(s->b->s, "..") && s->b->a == l) { int j = 0; while (j < nbuilt && built[j] != l->sym) j++;
         if (j < nbuilt) { char *v = gen(s->b->b); out(&C, "sb_add(&b%d.s,%s);\n", bid[j], v); break; } }
+      if (l->op != E_NAME && s->b->op == E_BIN && s->b->a == l) {   /* a[i] op= x : compute a and i only once */
+        Node *base = l->a, *index = l->b, kept_a, kept_i; memset(&kept_a, 0, sizeof kept_a); memset(&kept_i, 0, sizeof kept_i);
+        char *ta = gen(base), *ti_ = l->op == E_INDEX ? gen(index) : 0;
+        kept_a.op = E_TEMP; kept_a.s = ta; kept_a.type = base->type; kept_a.line = base->line; l->a = &kept_a;
+        if (ti_) { kept_i.op = E_TEMP; kept_i.s = ti_; kept_i.type = index->type; kept_i.line = index->line; l->b = &kept_i; }
+        char *v = conv(s->b, l->type);
+        if (l->op == E_FIELD) out(&C, "%s->m%d=%s;\n", ta, l->fn, v);
+        else if (base->type->k == MAP) out(&C, "*(%s*)ari_put(%s,ARI_K(%s))=%s;\n", ctype(l->type), ta, ti_, v);
+        else out(&C, "*(%s*)ari_at(%s,%s,%d)=%s;\n", ctype(l->type), ta, ti_, s->line, v);
+        l->a = base; l->b = index; break; }
       if (l->op == E_NAME) { char *v = conv(s->b, l->type); out(&C, "%s=%s;\n", var(l->sym), v); }
       else if (l->op == E_FIELD) { char *a = gen(l->a), *v = conv(s->b, l->type); out(&C, "%s->m%d=%s;\n", a, l->fn, v); }
       else if (l->a->type->k == MAP) { char *a = gen(l->a), *i = gen(l->b), *v = conv(s->b, l->type); out(&C, "*(%s*)ari_put(%s,ARI_K(%s))=%s;\n", ctype(l->type), a, i, v); }

@@ -2,7 +2,7 @@
 typedef struct Node Node;
 typedef struct Sym { char *name; Type *type; int mut, id, global, depth, live; struct Sym *next; } Sym;
 struct Node { int user; int op, line; char *s; Node *a, *b, *c, *d, *next; Type *type, *decl; Sym *sym; int fn; };
-enum { E_INT=1, E_FLOAT, E_STR, E_BOOL, E_NAME, E_LIST, E_INDEX, E_CALL, E_UN, E_BIN, E_FIELD, E_MAP, E_ENUM, E_LAMBDA, E_FNREF, E_TUPLE, E_PICK, S_TRY, S_MATCH, S_CASE,
+enum { E_INT=1, E_FLOAT, E_STR, E_BOOL, E_NAME, E_LIST, E_INDEX, E_CALL, E_UN, E_BIN, E_FIELD, E_MAP, E_ENUM, E_LAMBDA, E_FNREF, E_TEMP, E_TUPLE, E_PICK, S_TRY, S_MATCH, S_CASE,
        S_LET, S_ASSIGN, S_IF, S_WHILE, S_FOR, S_EACH, S_RETURN, S_BREAK, S_CONTINUE, S_CHECK, S_EXPR };
 static Node *node(int op, int line) { Node *n = mem(sizeof *n); n->op = op; n->line = line; return n; }
 #define PEEK (toks[pos].s)
@@ -194,8 +194,7 @@ static Node *stmt_inner(void) {
     n = node(S_ASSIGN, line); n->a = e; n->b = expr(1); return n; }
   { static const char *ops[] = {"+=","-=","*=","/=","..="}, *bin[] = {"+","-","*","/",".."};
     for (int i = 0; i < 5; i++) if (eat(ops[i])) {
-      for (Node *x = e; x->op != E_NAME; x = x->a) if (!(x->op == E_FIELD || (x->op == E_INDEX && (x->b->op == E_NAME || x->b->op == E_INT || x->b->op == E_STR))))
-        die(line, "%s needs a variable, field or simple index on the left", ops[i]);
+      if (e->op != E_NAME && e->op != E_INDEX && e->op != E_FIELD) die(line, "%s needs a variable, field or entry on the left", ops[i]);
       n = node(S_ASSIGN, line); n->a = e; n->b = node(E_BIN, line); n->b->s = (char*)bin[i]; n->b->a = e; n->b->b = expr(1); return n; } }
   if (e->op != E_CALL) die(line, "this line does nothing (only calls can stand alone)");
   n = node(S_EXPR, line); n->a = e; return n;

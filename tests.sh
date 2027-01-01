@@ -50,7 +50,7 @@ t 'hi Bo, 4!' 'let n = "Bo"\nprint(`hi {n}, {2 + 2}!`)'
 t '12 [ab]' 'var x = 5\nx += 1\nx *= 2\nvar s = "a"\ns ..= "b"\nprint(x, `[{s}]`)'
 t '1 3 9 2.5 7' 'var a = [3, 9, 1]\na.sort()\nprint(a[1], a[2], a[3], max(2.5, 1), abs(-7))'
 t 'x-y 2 lo true' 'print(replace("x y", " ", "-"), find("hello", "el"), substring("hello", 4, 5), starts_with("abc", "a"))'
-t 'needs a variable' 'var a = [1]\nfn f() -> int return 1 end\na[f()] += 1'
+t '[2, 5] 1 12 3' 'var a = [1, 5]\nvar n = [0]\nfn f() -> int\n n[1] += 1\n return 1\nend\na[f()] += 1\nlet keys_ = ["x"]\nvar m = {"x": 2}\nm[keys_[1]] += 10\nstruct P v: int end\nlet ps = [P(1)]\nps[f() - 0].v += 2\nprint(a, n[1] - 1, m["x"], ps[1].v)'
 printf 'print(args().join("+"))\n' > "$T/a.ari"
 if [ "$(./aris run "$T/a.ari" one two)" = "one+two" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL args"; fi
 # error handling
@@ -176,6 +176,41 @@ t 'aaa boom xx xx' 'var g = ""\nfn f() for i = 1, 5 do g ..= "x" if i == 2 then 
 t '50 true' 'for i = 1, 50 do let x = secure_random(1, 6) check x >= 1 and x <= 6 end\nprint(50, secure_random(7, 7) == 7)'
 printf 'let a: int = ("x"\nfn f()\n  let = 2\nend\nfn g()\n  print(1 +)\nend\n' > "$T/syn.ari"
 if [ "$(./aris check "$T/syn.ari" 2>&1 | grep -c error:)" -ge 3 ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL syntax errors: $(./aris check "$T/syn.ari" 2>&1)"; fi
+# no operation on an unusual value may crash the compiler
+cat > "$T/kinds" <<'ARI'
+r
+p
+xs
+m
+o
+e
+f
+3
+"s"
+[r]
+ARI
+printf 'fn t() -> (int, int) return 1, 2 end\nlet r = t()\nstruct P a: int end\nlet p = P(1)\nlet xs = [1]\nlet m = {"a": 1}\nlet o = Option.Some(1)\nenum E A end\nlet e = E.A\nlet f = t\n' > "$T/head"
+crashed=""
+while read -r v; do
+  for use in "zzz($v)" "$v.zzz(1)" "print($v.x)" "$v.x = 1" "print($v[1])" "$v()" "$v += 1" "for q in $v do end" "match $v case 1 then end" "let a, b = $v" "print(len($v), $v + 1, $v == 1)" "sort($v)" "keys($v)" "P($v)" "E.A($v)"; do
+    { cat "$T/head"; echo "$use"; } > "$T/k.ari"; ./aris check "$T/k.ari" >/dev/null 2>&1; [ $? -gt 1 ] && crashed="$crashed [$use]"
+  done
+done < "$T/kinds"
+if [ -z "$crashed" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL compiler crashed:$crashed"; fi
+# package tags, failed updates, relative paths and edited files
+if (cd "$T" && mkdir dep && cd dep && git init -q && echo 'fn v() -> int return 1 end' > lib.ari && G add . && G commit -qm a && G tag v1 \
+    && echo 'fn v() -> int return 2 end' > lib.ari && G commit -qam b && G tag v2 && cd .. && "$ARIS" new proj >/dev/null && cd proj \
+    && "$ARIS" add dep ../dep v1 >/dev/null && "$ARIS" install >/dev/null && printf 'import "pkg/dep"\nprint(v())\n' > main.ari && [ "$("$ARIS" run main.ari)" = 1 ] \
+    && sed 's/ v1$/ v2/' aris.deps > d && mv d aris.deps && "$ARIS" install >/dev/null && [ "$("$ARIS" run main.ari)" = 2 ] \
+    && mv ../dep ../dep.away && ! "$ARIS" update >/dev/null 2>&1 && [ "$("$ARIS" run main.ari)" = 2 ] && mv ../dep.away ../dep \
+    && "$ARIS" update >/dev/null && echo 'fn v() -> int return 99 end' > aris_packages/dep/lib.ari && ! "$ARIS" install >/dev/null 2>&1 \
+    && "$ARIS" update >/dev/null && echo x > aris_packages/dep/extra && ! "$ARIS" install >/dev/null 2>&1 \
+    && rm -rf aris_packages && "$ARIS" install >/dev/null && [ "$("$ARIS" run main.ari)" = 2 ] && [ -z "$(ls -A aris_packages | grep new)" ])
+then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL package tags and checks"; fi
+# remembered hashes must not survive the memory they belonged to
+export ARIS_GC_STRESS=1
+t '400 400' 'var m: {string: int} = {}\nvar found = 0\nfor i = 1, 400 do\n m["k" .. str(i)] = i\n if has(m, "k" .. str(i)) and not has(m, "z" .. str(i)) and m["k" .. str(i)] == i then found += 1 end\nend\nprint(len(m), found)'
+unset ARIS_GC_STRESS
 # two players: a host in the background and a second program that joins it
 cat > "$T/host.ari" <<'ARI'
 net_host(47123)

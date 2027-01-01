@@ -1,4 +1,4 @@
-{ "name": "aristaeus", "displayName": "Aristaeus", "version": "0.11.0", "publisher": "aristaeus", "icon": "icon.png",
+{ "name": "aristaeus", "displayName": "Aristaeus", "version": "0.12.0", "publisher": "aristaeus", "icon": "icon.png",
   "engines": { "vscode": "^1.70.0" },
   "contributes": {
     "languages": [{ "id": "aristaeus", "extensions": [".ari"], "aliases": ["Aristaeus"], "configuration": "./language.json" }],

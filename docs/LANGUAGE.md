@@ -171,7 +171,8 @@ end
 ## Modules and packages
 `import "other.ari"` shares its names. `import "other.ari" as o` keeps them behind `o.`.
 A package is a git repository with a `lib.ari`; use `import "pkg/NAME"`.
-`aris.lock` pins exact commits (`aris update` refreshes them). A package's code can do anything your program can.
+`aris.lock` pins exact commits (`aris update` refreshes them). To change a tag, edit
+`aris.deps` and run `aris install`. A package's code can do anything your program can.
 
 ## Names
 Keywords and type names are reserved. Other built-in names can be reused; your definition wins.

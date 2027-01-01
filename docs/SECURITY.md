@@ -7,10 +7,13 @@ There is no sandbox. A program, including a package you import, can read and wri
 can, run other programs and open connections. Only run code you trust.
 
 ## Packages
-`aris.lock` records the exact commit of every package, including dependencies. Commit it. Later
-installs use those commits even if a repository changes; `aris update` moves to the newest ones.
-Two different repositories using one package name is an error. The lock does not make a package
-safe: read what you add.
+`aris.lock` records each package's address, tag, commit and a SHA-256 of its files, including
+dependencies. Commit it. `aris install` refuses a package whose files have changed, and
+`aris update` moves to the newest versions. A failed install or update leaves what you had.
+
+The check happens at `aris install`, not at every build. It does not cover the package's `.git`
+folder, and anyone who can edit your project can edit the lock too. The lock does not make a
+package safe: read what you add.
 
 ## Other protections and limits
 - Map hashing uses SipHash with a fresh random key each run.

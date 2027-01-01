@@ -49,7 +49,7 @@ sh tests.sh
 Copy `editor/vscode` to `~/.vscode/extensions/aristaeus` and restart VS Code.
 
 ## Status
-Version 0.11, early and changing. Graphics have only been tested against a stand-in for raylib.
+Version 0.12, early and changing. Graphics have only been tested against a stand-in for raylib.
 
 ## License
 MIT

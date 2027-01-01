@@ -82,6 +82,7 @@ static Type *tupletype(int n, Type **e) {   /* an unnamed struct, shared by equa
   for (int i = 0; i < nstruct; i++) if (structs[i]->tuple && structs[i]->nf == n && !memcmp(structs[i]->ft, e, n * sizeof *e)) return structs[i];
   if (nstruct >= MAXS) die(0, "too many types");
   Type *u = mem(sizeof *u); u->k = STRUCT; u->tuple = 1; u->sid = nstruct; u->nf = n; memcpy(u->ft, e, n * sizeof *e);
+  for (int i = 0; i < n; i++) { u->field[i] = mem(8); snprintf(u->field[i], 8, "#%d", i + 1); }
   u->cname = mem(32); snprintf(u->cname, 32, "struct S%d*", nstruct);
   Buf b = {0}; out(&b, "("); for (int i = 0; i < n; i++) out(&b, "%s%s", i ? ", " : "", tname(e[i])); out(&b, ")"); u->name = b.s;
   return structs[nstruct++] = u; }

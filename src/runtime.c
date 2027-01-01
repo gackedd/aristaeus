@@ -27,7 +27,8 @@ static size_t nsorted;
 static void ari_order(void){size_t fresh=nobj-nsorted;if(!fresh)return;qsort(objs+nsorted,fresh,sizeof*objs,by_addr);if(!nsorted)return;
  Obj*t=malloc(fresh*sizeof*t);if(!t){qsort(objs,nobj,sizeof*objs,by_addr);return;}memcpy(t,objs+nsorted,fresh*sizeof*t);
  size_t i=nsorted,j=fresh,k=nobj;while(j){if(i&&objs[i-1].p>t[j-1].p)objs[--k]=objs[--i];else objs[--k]=t[--j];}free(t);}
-static void ari_collect(void){ari_last=0;jmp_buf regs;setjmp(regs);ari_order();ntodo=0;
+static void ari_forget_hashes(void);
+static void ari_collect(void){ari_forget_hashes();ari_last=0;jmp_buf regs;setjmp(regs);ari_order();ntodo=0;
  ari_stack();ari_roots();
  while(ntodo){Obj o=objs[todo[--ntodo]];for(size_t i=0;i+8<=o.n;i+=8){uintptr_t w;memcpy(&w,o.p+i,8);ari_mark(w);}}
  size_t k=0;live=0;for(size_t i=0;i<nobj;i++){if(objs[i].mark){objs[i].mark=0;live+=objs[i].n;objs[k++]=objs[i];}else free(objs[i].p);}
@@ -74,12 +75,18 @@ static void ari_entropy(void*p,size_t n){FILE*f=fopen("/dev/urandom","rb");size_
 #define SIP do{a+=b;b=ROT(b,13);b^=a;a=ROT(a,32);c+=d;d=ROT(d,16);d^=c;a+=d;d=ROT(d,21);d^=a;c+=b;b=ROT(b,17);b^=c;c=ROT(c,32);}while(0)
 static uint64_t ari_siphash(const unsigned char*p,size_t n){if(!ari_seed[0]&&!ari_seed[1])ari_entropy(ari_seed,16);
  uint64_t a=ari_seed[0]^0x736f6d6570736575ULL,b=ari_seed[1]^0x646f72616e646f6dULL,c=ari_seed[0]^0x6c7967656e657261ULL,d=ari_seed[1]^0x7465646279746573ULL,m=0;
- size_t i=0;for(;i+8<=n;i+=8){memcpy(&m,p+i,8);d^=m;SIP;SIP;a^=m;}
- m=(uint64_t)n<<56;for(size_t j=0;i+j<n;j++)m|=(uint64_t)p[i+j]<<(8*j);d^=m;SIP;SIP;a^=m;c^=0xff;SIP;SIP;SIP;SIP;return a^b^c^d;}
-static size_t ari_slot(Map*m,uint64_t k){size_t h;
- if(m->ints)h=ari_siphash((const unsigned char*)&k,8);else{const char*s=(const char*)(uintptr_t)k;h=ari_siphash((const unsigned char*)s,strlen(s));}
+ size_t i=0;for(;i+8<=n;i+=8){memcpy(&m,p+i,8);d^=m;SIP;a^=m;}
+ m=(uint64_t)n<<56;for(size_t j=0;i+j<n;j++)m|=(uint64_t)p[i+j]<<(8*j);d^=m;SIP;a^=m;c^=0xff;SIP;SIP;SIP;return a^b^c^d;}
+/* strings never change, so a hash can be remembered by address until the collector runs */
+static struct{const char*s;uint64_t h;}ari_hashes[4096];
+static uint64_t ari_strhash(const char*s){size_t i=((uintptr_t)s>>3^(uintptr_t)s>>15)&4095;
+ if(ari_hashes[i].s!=s){ari_hashes[i].h=ari_siphash((const unsigned char*)s,strlen(s));ari_hashes[i].s=s;}return ari_hashes[i].h;}
+static uint64_t ari_inthash(uint64_t k){if(!ari_seed[0]&&!ari_seed[1])ari_entropy(ari_seed,16);
+ uint64_t x=(k^ari_seed[0])*(ari_seed[1]|1);x^=x>>32;x*=0xD6E8FEB86659FD93ULL;return x^x>>32;}
+static size_t ari_slot(Map*m,uint64_t k){
+ size_t h=m->ints?ari_inthash(k):ari_strhash((const char*)(uintptr_t)k);
  size_t i=h&(m->nslot-1);
- while(m->slot[i]){if(m->slot[i]<0){i=(i+1)&(m->nslot-1);continue;}uint64_t o=((uint64_t*)m->keys->data)[m->slot[i]-1];if(m->ints?o==k:!strcmp((const char*)(uintptr_t)o,(const char*)(uintptr_t)k))break;i=(i+1)&(m->nslot-1);}return i;}
+ while(m->slot[i]){if(m->slot[i]<0){i=(i+1)&(m->nslot-1);continue;}uint64_t o=((uint64_t*)m->keys->data)[m->slot[i]-1];if(o==k||(!m->ints&&!strcmp((const char*)(uintptr_t)o,(const char*)(uintptr_t)k)))break;i=(i+1)&(m->nslot-1);}return i;}
 static void ari_index(Map*m,size_t n){long long*s=ari_gc(n*sizeof*s);m->slot=s;m->nslot=n;
  for(long long i=0;i<m->keys->len;i++)m->slot[ari_slot(m,((uint64_t*)m->keys->data)[i])]=i+1;}
 static Map*ari_map(size_t size,int ints){Map*m=ari_gc(sizeof*m);m->ints=ints;m->keys=ari_new(8);m->vals=ari_new(size);m->gone=ari_new(1);ari_index(m,8);return m;}
@@ -227,3 +234,4 @@ static List*ari_run_bytes(const char*prog,List*args,long long*code,int l){size_t
 static long long ari_secure_random(long long lo,long long hi,int l){if(hi<lo)ari_fail("secure_random: high is below low",l);
  unsigned long long span=(unsigned long long)hi-(unsigned long long)lo+1,v;do ari_entropy(&v,8);while(span&&v<(0-span)%span);
  return (long long)((unsigned long long)lo+(span?v%span:v));}
+static void ari_forget_hashes(void){memset(ari_hashes,0,sizeof ari_hashes);}
