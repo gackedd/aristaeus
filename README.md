@@ -3,7 +3,8 @@
 </p>
 
 
-A small, typed, general-purpose language with Luau-style syntax that compiles to native code through C.
+A typed, general-purpose language with Luau-style syntax that compiles to native code through C,
+for apps, command line tools, servers, data tools and games.
 Named for the Greek god of beekeeping.
 
 ```lua
@@ -23,7 +24,8 @@ print(`{len(bees)} hives made {total} jars`)
 - Structs, lists, maps, string interpolation, `x.f()` call style
 - try/catch, enums with exhaustive match, generic functions, function values
 - A git-based package manager (`aris add`) and VS Code highlighting
-- Calls C libraries with `extern`; SQLite, dates and TCP libraries included
+- Calls C libraries with `extern`, with callbacks and lists
+- Built-in libraries: JSON, HTTP, SQLite, dates, TCP (`import "std/json.ari"`)
 - Parallel tasks
 - Imports, files, command line arguments, two-player networking
 - Garbage collection
@@ -42,6 +44,9 @@ sh tests.sh
 `sudo make install` puts `aris` on your PATH.
 
 ## Docs
+- [Getting started](docs/GETTING_STARTED.md)
+- [Standard library](docs/STDLIB.md)
+- [Calling C](docs/C.md)
 - [Language reference](docs/LANGUAGE.md)
 - [Graphics, sound and networking](docs/GRAPHICS.md)
 - [Compiler internals](docs/DEVELOPERS.md)
@@ -51,7 +56,7 @@ sh tests.sh
 Copy `editor/vscode` to `~/.vscode/extensions/aristaeus` and restart VS Code.
 
 ## Status
-Version 0.13, early and changing. Graphics have only been tested against a stand-in for raylib.
+Version 0.14, early and changing. Tested on Linux. Graphics have only been tested against a stand-in for raylib.
 
 ## License
 MIT

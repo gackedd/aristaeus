@@ -278,6 +278,8 @@ static const char *GFX =
 #include "gfx_str.h"
 ;
 
+static int has_callbacks;
+static int c_value(Type *t) { return t == &ti || t == &tf || t == &tb || t == &ts || t == &tptr; }
 static void declare_extern(int line, Node *top) {
   const char *header = toks[pos].kind == T_STR ? toks[pos++].s : 0; need("fn");
   if (nfn >= MAXF || nexterns >= MAXEXT) die(line, "too many functions");
@@ -285,8 +287,14 @@ static void declare_extern(int line, Node *top) {
   char *name = ident(); if (findfn(name) >= 0 || findstruct(name)) die(line, "'%s' is declared twice", name);
   const char *dot = strrchr(name, '.'); x->cname = dot ? dot + 1 : name; x->line = line; x->fn = nfn; x->header = header;
   f->name = name; f->line = line; f->ret = &tv; need("(");
-  while (!eat(")")) { if (f->n >= 32) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n] = ptype();
-    Type *t = f->pt[f->n]; if (!(t == &ti || t == &tf || t == &tb || t == &ts || t == &tptr)) die(line, "C functions take int, float, bool, string or ptr");
+  while (!eat(")")) { if (f->n >= 16) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n] = ptype();
+    Type *t = f->pt[f->n];
+    if (t->k == FUNC) { FnType *g = (FnType*)t;
+      for (int i = 0; i < g->n; i++) if (!c_value(g->arg[i])) die(line, "a callback's parameters must be int, float, bool, string or ptr");
+      if (g->ret != &tv && (!c_value(g->ret) || g->ret == &ts)) die(line, "a callback returns int, float, bool, ptr or nothing");
+      has_callbacks = 1; }
+    else if (t->k == LIST) { if (t->elem != &ti && t->elem != &tf && t->elem != &ts) die(line, "only [int], [float] and [string] lists can be passed to C"); }
+    else if (!c_value(t)) die(line, "C functions take int, float, bool, string, ptr, [int], [float], [string] or fn(...)");
     x->pt[f->n] = t; f->n++; if (!is(")")) need(","); }
   if (eat("->")) f->ret = ptype();
   Type *r = f->ret; if (!(r == &tv || r == &ti || r == &tf || r == &tb || r == &ts || r == &tptr)) die(line, "C functions return int, float, bool, string, ptr or nothing");
@@ -298,22 +306,72 @@ static void declare_extern(int line, Node *top) {
       const char *from = files[line >> 20], *slash = strrchr(from, '/'); Buf full = {0};
       if (slash && header[0] != '/') out(&full, "%.*s", (int)(slash - from + 1), from); out(&full, "%s%s", slash || header[0] == '/' ? "" : "./", header);
       int i = 0; while (i < ncsources && strcmp(csources[i], full.s)) i++;
-      if (i == ncsources) { if (ncsources >= 128) die(line, "too many C files"); csources[ncsources++] = full.s; }
+      if (is_std[line >> 20]) { full.s = (char*)header; i = 0; while (i < ncsources && strcmp(csources[i], header)) i++; }
+      if (i == ncsources) { if (ncsources >= 128) die(line, "too many C files"); csource_std[ncsources] = is_std[line >> 20]; csources[ncsources++] = full.s; }
       x->header = 0; } }
   nexterns++; f->body = 0; f->at = 0; for (Node *s = top; s; s = s->next) f->at += s->op == S_LET; nfn++;
   fns[nfn-1].lambda = 0; fns[nfn-1].checked = 2;   /* 2 marks a C function: there is no body to check */
 }
 /* the C side is a separate file, so headers can't clash with the names in the program */
 static const char *cabi(Type *t) { return t == &ti ? "long long" : t == &tf ? "double" : t == &tb ? "_Bool" : t == &ts ? "const char*" : t == &tptr ? "void*" : "void"; }
+/* A list becomes two C parameters (data, count), and so does a function (pointer, data). */
+static void c_params(Buf *o, Extern *x) {
+  if (!x->n) out(o, "void");
+  for (int p = 0; p < x->n; p++) { Type *t = x->pt[p]; out(o, p ? "," : "");
+    if (t->k == FUNC) { FnType *f = (FnType*)t; out(o, "%s(*a%d)(void*", cabi(f->ret), p);
+      for (int i = 0; i < f->n; i++) out(o, ",%s", cabi(f->arg[i])); out(o, "),void*a%dd", p); }
+    else if (t->k == LIST) out(o, "%s a%d,long long a%dn", t->elem == &ti ? "long long*" : t->elem == &tf ? "double*" : "const char**", p, p);
+    else out(o, "%s a%d", cabi(t), p); }
+}
+static void c_args(Buf *o, Extern *x) {
+  for (int p = 0; p < x->n; p++) { out(o, "%sa%d", p ? "," : "", p);
+    if (x->pt[p]->k == FUNC) out(o, ",a%dd", p); else if (x->pt[p]->k == LIST) out(o, ",a%dn", p); }
+}
 static Buf E;
 static void emit_externs(void) {
   if (!nexterns) return;
   for (int i = 0; i < nexterns; i++) if (externs[i].header) { int seen = 0; for (int j = 0; j < i; j++) seen |= externs[j].header && !strcmp(externs[j].header, externs[i].header);
     if (!seen) out(&E, "#include <%s>\n", externs[i].header); }
   for (int i = 0; i < nexterns; i++) { Extern *x = &externs[i];
-    if (!x->header) { out(&E, "extern %s %s(", cabi(x->ret), x->cname); for (int p = 0; p < x->n; p++) out(&E, "%s%s", p?",":"", cabi(x->pt[p])); out(&E, x->n ? ");\n" : "void);\n"); }
-    out(&E, "%s ariw%d(", cabi(x->ret), x->fn); for (int p = 0; p < x->n; p++) out(&E, "%s%s a%d", p?",":"", cabi(x->pt[p]), p); out(&E, x->n ? "){" : "void){");
-    out(&E, "%s%s(", x->ret == &tv ? "" : "return ", x->cname); for (int p = 0; p < x->n; p++) out(&E, "%sa%d", p?",":"", p); out(&E, ");}\n"); }
+    if (!x->header) { out(&E, "extern %s %s(", cabi(x->ret), x->cname); c_params(&E, x); out(&E, ");\n"); }
+    out(&E, "%s ariw%d(", cabi(x->ret), x->fn); c_params(&E, x);
+    out(&E, "){%s%s(", x->ret == &tv ? "" : "return ", x->cname); c_args(&E, x); out(&E, ");}\n"); }
+}
+/* what C calls for a callback parameter: it runs the function value and stops any error there */
+static void emit_trampolines(void) {
+  static char made[MAXFT];
+  for (int i = 0; i < nexterns; i++) for (int p = 0; p < externs[i].n; p++) { Type *t = externs[i].pt[p];
+    if (t->k != FUNC || made[t->sid]) continue; made[t->sid] = 1;
+    FnType *f = (FnType*)t; int v = f->ret == &tv;
+    out(&C, "static %s ari_cb%d(void*data", cabi(f->ret), t->sid); for (int k = 0; k < f->n; k++) out(&C, ",%s a%d", cabi(f->arg[k]), k);
+    out(&C, "){\nari_check_thread();if(ari_pending)return%s;\nClo*f=data;%s%s%sTry t;t.prev=ari_top;t.depth=depth;t.bld=ari_bld;ari_top=&t;\nif(!setjmp(t.j)){\n",
+      v ? "" : " 0", v ? "" : "volatile ", v ? "" : cabi(f->ret), v ? "" : " r=0;");
+    for (int k = 0; k < f->n; k++) if (f->arg[k] == &ts) out(&C, "if(!a%d)ari_fail(\"C passed no string to a callback\",0);a%d=ari_dup(a%d,strlen(a%d));\n", k, k, k, k);
+    out(&C, "%s((%s(*)(Clo*", v ? "" : "r=", ctype(f->ret)); for (int k = 0; k < f->n; k++) out(&C, ",%s", ctype(f->arg[k]));
+    out(&C, "))f->code)(f"); for (int k = 0; k < f->n; k++) out(&C, ",a%d", k);
+    out(&C, ");\n}else{depth=t.depth;ari_pending=ari_err;ari_pending_line=ari_errline;}\nari_top=t.prev;%s}\n", v ? "" : "return r;"); }
+}
+/* the body of the Aristaeus function that stands for a C function */
+static void emit_c_call(int k, Fn *f) {
+  Extern *x = 0; for (int i = 0; i < nexterns; i++) if (externs[i].fn == k) x = &externs[i];
+  out(&C, "{\n");
+  for (int p = 0; p < x->n; p++) { Type *t = x->pt[p]; int v = f->params[p]->id;
+    if (t->k != LIST) continue;
+    if (t->elem == &ts) out(&C, "const char**l%d=ari_gc((v%d->len+1)*sizeof*l%d);if(v%d->len)memcpy(l%d,v%d->data,v%d->len*sizeof*l%d);long long n%d=v%d->len;\n", p, v, p, v, p, v, v, p, p, v);
+    else out(&C, "%s*l%d=(void*)v%d->data;long long n%d=v%d->len;\n", cabi(t->elem), p, v, p, v); }
+  if (f->ret != &tv) out(&C, "%s r=", cabi(f->ret));
+  out(&C, "ariw%d(", k);
+  for (int p = 0; p < x->n; p++) { Type *t = x->pt[p]; int v = f->params[p]->id; out(&C, p ? "," : "");
+    if (t->k == FUNC) out(&C, "ari_cb%d,ari_keep_callback(v%d)", t->sid, v);
+    else if (t->k == LIST) out(&C, "l%d,n%d", p, p);
+    else out(&C, "v%d", v); }
+  out(&C, ");\n");
+  for (int p = 0; p < x->n; p++) { Type *t = x->pt[p];
+    if (t->k == LIST) out(&C, "ARI_HOLD(l%d);\n", p); else if (t == &ts || t == &tptr) out(&C, "ARI_HOLD(v%d);\n", f->params[p]->id); }
+  if (has_callbacks) out(&C, "ari_raise_pending();\n");
+  if (f->ret == &ts) out(&C, "if(!r)ari_fail(\"a C function returned no string\",%d);return ari_dup(r,strlen(r));\n", f->line);
+  else if (f->ret != &tv) out(&C, "return r;\n");
+  out(&C, "}\n");
 }
 static void compile(void) {
   Node head = {0}, *tail = &head;
@@ -403,9 +461,9 @@ static void compile(void) {
   for (int i = 0; i < nfn; i++) { Fn *f = &fns[i];
     if (f->lambda && f->checked) { out(&C, "struct E%d{void*code;", i); for (int k = 0; k < f->ncap; k++) out(&C, "%s c%d;", ctype(f->caps[k]->type), k); out(&C, "};\n"); }
     if (f->asvalue) out(&C, "static const Clo fv%d;\n", i); }
-  for (int i = 0; i < nexterns; i++) { Extern *x = &externs[i]; out(&C, "%s ariw%d(", cabi(x->ret), x->fn);
-    for (int p = 0; p < x->n; p++) out(&C, "%s%s", p?",":"", cabi(x->pt[p])); out(&C, x->n ? ");\n" : "void);\n"); }
+  for (int i = 0; i < nexterns; i++) { Extern *x = &externs[i]; out(&C, "%s ariw%d(", cabi(x->ret), x->fn); c_params(&C, x); out(&C, ");\n"); }
   emit_externs();
+  emit_trampolines();
   size_t mark = C.n;
   for (int i = 0; i <= 2 * nfn - 1; i++) {
     int k = i % nfn; Fn *f = &fns[k]; int def = i >= nfn; if (f->ntp || (f->lambda && !f->checked)) continue;
@@ -415,11 +473,7 @@ static void compile(void) {
     out(&C, f->n || f->lambda ? ")" : "void)");
     if (!def) { out(&C, ";\n"); continue; }
     cur = k;
-    if (f->checked == 2) {
-      out(&C, "{\n"); if (f->ret == &ts) out(&C, "const char*r=ariw%d(", k); else out(&C, "%sariw%d(", f->ret == &tv ? "" : "return ", k);
-      for (int p = 0; p < f->n; p++) out(&C, "%sv%d", p?",":"", f->params[p]->id); out(&C, ");\n");
-      if (f->ret == &ts) out(&C, "if(!r)ari_fail(\"a C function returned no string\",%d);return ari_dup(r,strlen(r));\n", f->line);
-      out(&C, "}\n"); continue; }
+    if (f->checked == 2) { emit_c_call(k, f); continue; }
     out(&C, "{\nif(++depth>50000)ari_fail(\"recursion too deep\",%d);\n", f->line);
     has_try = contains_try(f->body);
     for (int c = 0; c < f->ncap; c++) { out(&C, "%s%s v%d=((struct E%d*)self)->c%d;\n", ctype(f->caps[c]->type), vol(), f->caps[c]->id, k, c); f->caps[c]->live = 0; }
@@ -434,7 +488,7 @@ static void compile(void) {
   out(&C, "static void ari_roots(void){\nari_mark((uintptr_t)ari_err);\n");
   for (Sym *y = globals; y; y = y->next) if (y->type->k >= STR) out(&C, "ari_mark((uintptr_t)g%d);\n", y->id);
   out(&C, "}\n__attribute__((noinline)) static void ari_main(void){\n"); has_try = contains_try(head.next); body(head.next);
-  out(&C, "}\nint main(int argc,char**argv){ari_argc=argc;ari_argv=argv;ari_bottom=(char*)__builtin_frame_address(0);ari_stress=getenv(\"ARIS_GC_STRESS\")!=0;ari_main();return 0;}\n");
+  out(&C, "}\nint main(int argc,char**argv){ari_argc=argc;ari_argv=argv;ari_bottom=(char*)__builtin_frame_address(0);ari_stress=getenv(\"ARIS_GC_STRESS\")!=0;ari_on_main=1;ari_main();return 0;}\n");
   Buf all = {0}; out(&all, "%.*s%s%s%s", (int)mark, C.s, HP.s ? HP.s : "", H.s ? H.s : "", C.s + mark); C = all;
 }
 

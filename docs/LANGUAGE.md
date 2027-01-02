@@ -171,6 +171,9 @@ end
 
 ## Modules and packages
 `import "other.ari"` shares its names. `import "other.ari" as o` keeps them behind `o.`.
+Paths are relative to the importing file. `import "std/json.ari" as json` loads a library that is
+built into `aris` (see [STDLIB.md](STDLIB.md)). For a folder of your own called `std`, write
+`"./std/file.ari"`.
 A package is a git repository with a `lib.ari`; use `import "pkg/NAME"`.
 `aris.lock` pins exact commits (`aris update` refreshes them). To change a tag, edit
 `aris.deps` and run `aris install`. A package's code can do anything your program can.
@@ -180,7 +183,9 @@ Keywords and type names are reserved. Other built-in names can be reused; your d
 
 ## Limits
 8,192 functions, 4,096 globals, 8,192 types, 1,024 files, 128 fields or enum cases per type,
-16 parameters per function.
+16 parameters per function (including C functions), 8 values returned or carried by an enum case,
+4 type names per generic, 8,192 anonymous functions, 2,048 C functions, 128 linked libraries,
+128 C files, 256 tasks waiting to be awaited, 62 arguments to `run`, 400 levels of nesting.
 
 ## Performance notes
 Removing a map key takes constant time on average, and maps keep insertion order.
@@ -207,4 +212,4 @@ print(await(a), await(b))
 ```
 
 ## Calling C
-`link` and `extern` call C libraries. See [C.md](C.md).
+`link` and `extern` call C libraries, pass them lists and take callbacks. See [C.md](C.md).

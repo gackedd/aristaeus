@@ -1,4 +1,4 @@
--- Common list helpers:  import "lib/list.ari"
+-- Common list helpers:  import "std/list.ari"
 fn map<T, U>(xs: [T], f: fn(T) -> U) -> [U]
   var out: [U] = []
   for x in xs do push(out, f(x)) end

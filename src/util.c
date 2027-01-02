@@ -14,6 +14,11 @@
 static const char *path; static int json;
 #define MAXFILES 1024
 static char *files[MAXFILES]; static int nfiles;
+static char is_std[MAXFILES];   /* built into aris, from lib/ */
+static const struct { const char *name, *text; } stdfiles[] = {
+#include "std_str.h"
+};
+static const char *std_text(const char *name) { for (int i = 0; i < (int)(sizeof stdfiles / sizeof *stdfiles); i++) if (!strcmp(name, stdfiles[i].name)) return stdfiles[i].text; return 0; }
 static void jstr(const char *s) { putchar('"'); for (; *s; s++) { if (*s=='"'||*s=='\\') putchar('\\');
   if ((unsigned char)*s < 32) printf("\\u%04x", *s); else putchar(*s); } putchar('"'); }
 /* The checker sets `recover` around each statement, so one mistake does not hide the rest. */
@@ -75,7 +80,7 @@ static Type poison={VOID,0,0}; static Type tv={VOID,0,0}, ti={INT,0,0}, tf={FLOA
 #define MAXEXT 2048
 typedef struct { int fn, n, line; const char *cname, *header; Type *pt[32], *ret; } Extern;
 static Extern externs[MAXEXT]; static int nexterns;
-static char *libs[128], *csources[128]; static int nlibs, ncsources;
+static char *libs[128], *csources[128]; static int nlibs, ncsources; static char csource_std[128];
 static Type tptr={PTR,0,0};
 static Type *listof(Type *e) { if (!e->list) { e->list = mem(sizeof(Type)); e->list->k = LIST; e->list->elem = e; } return e->list; }
 static Type *mapof(Type *key, Type *e) { Type **slot = key->k == INT ? &e->imap : &e->map;

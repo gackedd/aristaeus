@@ -1,4 +1,4 @@
--- SQLite databases:  import "lib/sqlite.ari" as db
+-- SQLite databases:  import "std/sqlite.ari" as db
 -- Needs SQLite's development package (Ubuntu: libsqlite3-dev).
 link "sqlite3"
 extern "sqlite_shim.c" fn aq_open(path: string) -> ptr

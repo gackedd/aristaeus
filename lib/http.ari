@@ -1,11 +1,31 @@
--- Web requests through the curl program:  import "lib/http.ari" as http
--- Returns (curl's exit code, response body). The code is 0 when the request was made.
+-- Web requests through the curl program:  import "std/http.ari" as http
+-- Both functions return (HTTP status, response body). A 404 or 500 is a normal return, so check
+-- the status. If no answer arrives (bad host, refused, timed out, not http) they raise an error.
+-- Only http and https addresses are allowed, including after redirects.
+fn request(url: string, extra: [string]) -> (int, string)
+  -- "-q" must come first: it stops a ~/.curlrc file from changing what is sent
+  var args = ["-q", "-sS", "-L", "--globoff", "--max-time", "30",
+    "--proto", "=http,https", "--proto-redir", "=http,https", "-w", "\n%{http_code}"]
+  for a in extra do push(args, a) end
+  push(args, "--")
+  push(args, url)
+  let code, out = run("curl", args)
+  if code == 127 then error("http: the curl program is not installed") end
+  if code ~= 0 then error(`http: request failed (curl exit code {code})`) end
+  -- curl adds a newline and the status after the body
+  var at = len(out)
+  while at > 0 and out[at] ~= "\n" do at -= 1 end
+  return to_int(substring(out, at + 1, len(out))), substring(out, 1, at - 1)
+end
+
 fn get(url: string) -> (int, string)
-  let code, body = run("curl", ["-sSL", "--max-time", "30", "--", url])
-  return code, body
+  let status, body = request(url, [])
+  return status, body
 end
 
 fn post(url: string, content_type: string, data: string) -> (int, string)
-  let code, body = run("curl", ["-sSL", "--max-time", "30", "-H", "Content-Type: " .. content_type, "--data-binary", data, "--", url])
-  return code, body
+  if contains(content_type, "\n") or contains(content_type, "\r") then error("http: a content type can't contain a newline") end
+  -- --data-raw sends the text as it is; other curl options treat a leading @ as a file name
+  let status, body = request(url, ["-H", "Content-Type: " .. content_type, "--data-raw", data])
+  return status, body
 end

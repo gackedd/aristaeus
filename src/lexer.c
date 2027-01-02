@@ -49,14 +49,16 @@ static void join_modules(void) {
     w++; }
   ntok = w;
 }
-static void lex(const char *name, int at, const char *alias) {
-  char *real = realpath(name, 0); if (!real) die(at, "can't open '%s'", name);
+static void lex(const char *name, int at, const char *alias, int std) {
+  const char *text = std ? std_text(name + 4) : 0;   /* name is "std/xxx.ari" */
+  if (std && !text) die(at, "there is no %s (see docs/STDLIB.md for the libraries)", name);
+  char *real = std ? dotted("std:", name) : realpath(name, 0); if (!real) die(at, "can't open '%s'", name);
   static char *seen[MAXFILES];
   char *key = alias ? dotted(real, alias) : real;
   for (int i = 0; i < nfiles; i++) if (!strcmp(seen[i], key)) return;   /* each file is imported once per name */
   if (nfiles >= MAXFILES) die(at, "too many files");
-  const char *p = slurp(name, at);
-  int id = nfiles++, first = ntok; seen[id] = key; files[id] = strcpy(mem(strlen(name) + 1), name);
+  const char *p = std ? text : slurp(name, at);
+  int id = nfiles++, first = ntok; seen[id] = key; is_std[id] = std; files[id] = strcpy(mem(strlen(name) + 1), name);
   int line = (id << 20) + 1;
   int interp = 0, braces = 0;   /* inside `text {expr} text` */
   const char *start = p;
@@ -117,9 +119,11 @@ static void lex(const char *name, int at, const char *alias) {
         if (!strncmp(q, "as ", 3)) { q += 3; while (*q == ' ') q++; const char *st = q; while (isalnum((unsigned char)*q) || *q == '_') q++;
           if (q == st) die(line, "expected a name after 'as'"); char *n = mem(q - st + 1); memcpy(n, st, q - st); as = n; p = q; }
         Buf full = {0}; const char *slash = strrchr(name, '/');
-        if (!strncmp(b.s, "pkg/", 4)) out(&full, "aris_packages/%s/lib.ari", b.s + 4);   /* looked up from the project folder */
+        int from_std = !strncmp(b.s, "std/", 4) || (std && b.s[0] != '/' && strncmp(b.s, "pkg/", 4));
+        if (from_std) out(&full, "%s%s", strncmp(b.s, "std/", 4) ? "std/" : "", b.s);
+        else if (!strncmp(b.s, "pkg/", 4)) out(&full, "aris_packages/%s/lib.ari", b.s + 4);   /* looked up from the project folder */
         else { if (slash && b.s[0] != '/') out(&full, "%.*s", (int)(slash - name + 1), name); out(&full, "%s", b.s); }
-        lex(full.s, line, as);
+        lex(full.s, line, as, from_std);
       } else addtok(T_STR, b.s, b.n, line);
     } else {
       static const char *two[] = {"..=","+=","-=","*=","/=","->","==","~=","<=",">=","//","..","<<",">>"};

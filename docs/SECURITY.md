@@ -10,6 +10,11 @@ can, run other programs and open connections. Only run code you trust.
 `extern` runs native code with no checks at all. None of Aristaeus's bounds or overflow checks
 apply inside it, and a package can ship its own C files. Read them as carefully as the rest.
 
+## Web requests
+`std/http.ari` allows only `http` and `https`, also after redirects, ignores `~/.curlrc`, and
+sends POST data as it is. It does not block addresses on your own machine or network, so check
+addresses that come from users.
+
 ## Packages
 `aris.lock` records each package's address, tag, commit and a SHA-256 of its files, including
 dependencies. Commit it. `aris install` refuses a package whose files have changed, and
@@ -35,8 +40,8 @@ package safe: read what you add.
 Indexes are bounds-checked, integer arithmetic is overflow-checked and memory is managed by a
 garbage collector. The collector is conservative and hand-written, so a bug there could corrupt
 memory. The test suite, including tests that collect on every allocation, passes under
-AddressSanitizer and UndefinedBehaviorSanitizer, and mutation runs of over 60,000 broken programs
-found no compiler crash. That lowers the risk; it does not prove there are no bugs.
+AddressSanitizer (with `detect_stack_use_after_return=0`, see [DEVELOPERS.md](DEVELOPERS.md)) and
+UndefinedBehaviorSanitizer on Linux, and mutation runs of broken programs found no compiler crash. That lowers the risk; it does not prove there are no bugs.
 
 ## Limits
 Recursion stops at 50,000 calls, though very large functions could exhaust the stack earlier.

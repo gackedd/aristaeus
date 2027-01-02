@@ -1,6 +1,6 @@
 -- A notes program backed by SQLite:  aris run examples/notes_db.ari add "buy honey"
-import "../lib/sqlite.ari" as db
-import "../lib/time.ari" as time
+import "std/sqlite.ari" as db
+import "std/time.ari" as time
 
 let store = db.open("notes.db")
 db.query(store, "create table if not exists notes (body text, made integer)", [])

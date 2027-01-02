@@ -1,6 +1,6 @@
 -- A chat room for any number of people:  aris run examples/chat_server.ari
 -- Join from another terminal with:  nc 127.0.0.1 5000
-import "../lib/tcp.ari" as tcp
+import "std/tcp.ari" as tcp
 
 let server = tcp.listen(5000)
 var people: {int: string} = {}

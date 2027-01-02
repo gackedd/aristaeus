@@ -1,4 +1,18 @@
 # Changelog
+## 0.14.0
+**Breaking changes**
+- `http.get` and `http.post` return the HTTP status (such as 200) where they returned curl's exit
+  code (0), and raise an error when there is no answer. Change `code == 0` to `status == 200`.
+- The JSON parser rejects invalid input it used to accept.
+- An import path starting `std/` now means a built-in library. Use `./std/` for your own folder.
+
+New: callbacks from C (`fn(...)` parameters in `extern`), `[int]`, `[float]` and `[string]` lists
+passed to C, and `import "std/..."` from any folder.
+
+Fixed: `http.post` sending a local file when the data started with `@`; `http.get` reading local
+files through `file://`; `{}` and `[]` in addresses being expanded; very slow `substring` on long
+strings (a 3 MB JSON parse went from 9.9 s to 1.1 s); the compiler crashing on an `extern` with
+more than 16 parameters; outdated developer docs.
 ## 0.13.0
 `extern` and `link` to call C libraries and your own C files, the `ptr` type, parallel tasks with
 `spawn` and `await`, and libraries for SQLite, dates and times, and multi-connection TCP.

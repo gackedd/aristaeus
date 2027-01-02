@@ -122,9 +122,62 @@ t '200000' 'var s = "ab"\nfor i = 1, 17 do s ..= s end\nvar n = 0\nfor i = 1, 20
 export ARIS_GC_STRESS=1
 t '{1: ["v1"], 2: ["v2"]} true' 'var m: {int: [string]} = {}\nfor i = 1, 2 do m[i] = ["v" .. str(i)] end\nprint(m, str(m) == str(m))'
 unset ARIS_GC_STRESS
-# web library, checked with a local file so no network is needed
-printf 'served' > "$T/page"; cp lib/http.ari "$T/http.ari"
-if command -v curl >/dev/null 2>&1; then t '0 served' "import \"http.ari\" as http\\nlet c, b = http.get(\"file://$T/page\")\\nprint(c, b)"; fi
+# a whole program from a file: the output (newlines as spaces) must equal the expected text
+same() { got=$(timeout 60 ./aris run "$3" 2>/dev/null | tr "\n" " "); if [ "$got" = "$2 " ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1: got [$got] want [$2]"; fi; }
+# web library, against a server on this computer
+if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+cat > "$T/srv.py" <<'PY'
+import http.server, sys
+class H(http.server.BaseHTTPRequestHandler):
+    def log_message(s, *a): pass
+    def reply(s, code, body, extra=()):
+        s.send_response(code)
+        for k, v in extra: s.send_header(k, v)
+        s.send_header('Content-Length', str(len(body))); s.end_headers(); s.wfile.write(body)
+    def do_GET(s):
+        if s.path == '/page': s.reply(200, b'served')
+        elif s.path == '/lines': s.reply(200, b'a\nb\n')
+        elif s.path == '/empty': s.reply(204, b'')
+        elif s.path == '/fail': s.reply(500, b'boom')
+        elif s.path == '/moved': s.reply(302, b'', [('Location', '/page')])
+        elif s.path == '/tofile': s.reply(302, b'', [('Location', 'file://' + sys.argv[2])])
+        else: s.reply(404, s.path.encode())
+    def do_POST(s):
+        s.reply(200, s.headers.get('Content-Type', '').encode() + b' ' + s.rfile.read(int(s.headers.get('Content-Length', 0))))
+srv = http.server.ThreadingHTTPServer(('127.0.0.1', 0), H)
+with open(sys.argv[1] + '.tmp', 'w') as f: f.write(str(srv.server_port))
+import os; os.rename(sys.argv[1] + '.tmp', sys.argv[1]); srv.serve_forever()
+PY
+echo TOPSECRET > "$T/secret"
+python3 "$T/srv.py" "$T/port" "$T/secret" & SRV=$!
+for i in $(seq 100); do [ -f "$T/port" ] && break; sleep 0.1; done
+U="http://127.0.0.1:$(cat "$T/port")"
+cat > "$T/web.ari" <<ARI
+import "std/http.ari" as http
+let U = "$U"
+fn show(path: string)
+  let status, body = http.get(U .. path)
+  print(status, "[" .. body .. "]")
+end
+show("/page")
+show("/lines")
+show("/empty")
+show("/fail")
+show("/moved")
+show("/{1,2}")
+let s, b = http.post(U, "text/plain", "@$T/secret")
+print(s, contains(b, "TOPSECRET"), contains(b, "@"))
+for bad in ["file://$T/secret", U .. "/tofile", "http://127.0.0.1:1/", "ftp://127.0.0.1/"] do
+  try
+    let x, y = http.get(bad)
+    print("WRONG", x, y)
+  catch e print("refused") end
+end
+try let x, y = http.post(U, "a\nX-Evil: 1", "") catch e print("no newline") end
+ARI
+same http "200 [served] 200 [a b ] 204 [] 500 [boom] 200 [served] 404 [/{1,2}] 200 false true refused refused refused refused no newline" "$T/web.ari"
+kill $SRV; wait $SRV 2>/dev/null
+else echo "skipped: web library tests need curl and python3"; fi
 # enums with data, generic types, Option
 t 'Circle(2.0) 12 Empty false true' 'enum S Circle(float), Rect(int, int), Empty end\nfn area(s: S) -> int\n match s\n case S.Circle(_) then return 0\n case S.Rect(w, h) then return w * h\n case S.Empty then return -1\n end\nend\nprint(S.Circle(2), area(S.Rect(3, 4)), S.Empty, S.Rect(1, 2) == S.Rect(1, 3), S.Empty == S.Empty)'
 t 'Some(5) None 5 0 [Some("a"), None]' 'fn first<T>(xs: [T]) -> Option<T>\n if len(xs) == 0 then return Option.None end\n return Option.Some(xs[1])\nend\nfn or0(o: Option<int>) -> int\n match o\n case Option.Some(v) then return v\n case Option.None then return 0\n end\nend\nlet e: [int] = []\nlet xs: [Option<string>] = [Option.Some("a"), Option.None]\nprint(first([5]), first(e), or0(first([5])), or0(first(e)), xs)'
@@ -140,10 +193,9 @@ cp lib/json.ari "$T/json.ari"
 t '{"a":[1,true,null,"x\ny"]} é bad' 'import "json.ari" as json\nprint(json.stringify(json.parse("{ \\"a\\" : [1, true, null, \\"x\\\\ny\\"] }")))\nmatch json.parse("\\"\\\\u00e9\\"")\ncase json.Value.Text(s) then print(s)\ncase json.Value.Null, json.Value.Bool, json.Value.Num, json.Value.List, json.Value.Object then end\ntry let v = json.parse("[1,") catch e print(substring(e, 1, 3)) end'
 # a hostile oversized message drops the connection instead of crashing the host
 # every complete Aristaeus example in the docs must compile
-awk -v d="$T" '/^```lua$/{n++; f=sprintf("%s/doc%d.ari", d, n); on=1; next} /^```$/{on=0} on{print > f}' docs/*.md
-mkdir -p "$T/lib" && cp lib/json.ari "$T/lib/"
+awk -v d="$T" '/^```lua$/{n++; f=sprintf("%s/doc%d.ari", d, n); on=1; next} /^```$/{on=0} on{print > f}' docs/*.md $(ls README.md skill/SKILL.md ../SKILL.md 2>/dev/null)
 for f in "$T"/doc*.ari; do [ -f "$f" ] || continue
-  sed 's|"../lib/|"lib/|' "$f" > "$T/d.ari"
+  cp "$f" "$T/d.ari"
   if ./aris check "$T/d.ari" >/dev/null 2>&1; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL doc example: $(./aris check "$T/d.ari" 2>&1)"; head -5 "$f"; fi
 done
 # maps keep their order when entries are removed
@@ -218,7 +270,7 @@ printf '#include <stdlib.h>\nstatic int hits;\nvoid *box(long long v) { long lon
 t '42 bee false true' 'extern "mine.c" fn box(v: int) -> ptr\nextern "mine.c" fn unbox(p: ptr) -> int\nextern "mine.c" fn greet(who: string) -> string\nlet b = box(42)\nlet f = greet\nprint(unbox(b), f("bee"), is_null(b), is_null(null_ptr()))'
 t 'returned no string' 'extern "mine.c" fn nothing() -> string\nprint(nothing())'
 t 'C declaration failed' 'extern "math.h" fn no_such_function(x: int) -> int\nprint(no_such_function(1))'
-t 'C functions take' 'extern fn f(x: [int])'
+t 'C functions take' 'struct P a: int end\nextern fn f(x: P)'
 t 'bad library name' 'link "-evil"'
 t 'bad header name' 'extern "a.h> int x;" fn f()'
 cp lib/time.ari lib/time_shim.c lib/tcp.ari lib/tcp_shim.c lib/sqlite.ari lib/sqlite_shim.c "$T/"
@@ -264,6 +316,119 @@ ARI
 ./aris build "$T/host.ari" -o "$T/host" && ./aris build "$T/join.ari" -o "$T/join"
 timeout 20 "$T/host" & got=$(timeout 20 "$T/join" 2>&1); wait
 if [ "$got" = "echo hello" ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL networking: $got"; fi
+# strict JSON
+cat > "$T/strict.ari" <<'ARI'
+import "std/json.ari" as json
+var wrong: [string] = []
+for t in ["[01]", "[+1]", "[.5]", "[1.]", "[-]", "[-01]", "[1e]", "[1e+]", "[1e999]", "[0x1]", "[Infinity]", "[1,]", "{\"a\":1,}", "[,1]",
+    "\"\\ud800\"", "\"\\udc00\"", "\"\\ud800\\u0041\"", "\"\\ud800x\"", "\"\\ud800\\n\"", "\"\\u12\"", "\"\\u0000\"", "\"a\tb\"", "\"a\nb\"", "tru", ""] do
+  try
+    let v = json.parse(t)
+    push(wrong, t)
+  catch e end
+end
+var out: [string] = []
+for t in ["0", "-0", "10", "-2.5", "1e3", "1E-2", "2e+2", "[ 1 , 2 ]", "{\"a\": {}}", "\"\\ud83d\\ude00\"", "\"\\u00e9\\/\""] do
+  push(out, json.stringify(json.parse(t)))
+end
+print(len(wrong), join(wrong, " "))
+print(join(out, " "))
+ARI
+same "strict json" '0  0 0 10 -2.5 1000 0.01 200 [1,2] {"a":{}} "😀" "é/"' "$T/strict.ari"
+t 'no way to write' 'import "std/json.ari" as json\nprint(json.stringify(json.Value.Num(pow(10, 1000))))'
+# built-in libraries import from any folder, including their C files
+mkdir -p "$T/far/away/std"
+printf 'fn mine() -> string return "mine" end\n' > "$T/far/away/std/own.ari"
+cat > "$T/far/away/p.ari" <<'ARI'
+import "std/json.ari" as json
+import "std/time.ari" as time
+import "std/time.ari" as clock
+import "std/list.ari"
+import "std/option.ari"
+import "./std/own.ari"
+print(json.stringify(json.parse("[1]")), time.format_utc(0, "%Y"), clock.now() > 0, map([1], fn(x: int) -> int return x + 1 end), or_else(Option.Some(3), 0), mine())
+ARI
+same "std imports" '[1] 1970 true [2] 3 mine' "$T/far/away/p.ari"
+t 'there is no std/nope.ari' 'import "std/nope.ari"'
+t 'too many parameters' "extern fn f($(seq -s ', ' -f 'a%g: int' 1 17))"
+# calling back from C, and lists passed to C
+cat > "$T/cb.c" <<'C'
+#include <string.h>
+long long apply(long long (*f)(void*,long long), void *d, long long x) { return f(d, x); }
+static long long (*saved)(void*,long long); static void *saved_d;
+void store(long long (*f)(void*,long long), void *d) { saved = f; saved_d = d; }
+long long fire(long long x) { return saved(saved_d, x); }
+static long long finished;
+void thrice(void (*f)(void*), void *d) { for (int i = 0; i < 3; i++) f(d); finished++; }
+long long done(void) { return finished; }
+void names(void (*f)(void*,const char*,double,_Bool), void *d) { char b[8]; strcpy(b, "bee"); f(d, b, 1.5, 1); strcpy(b, "gone"); }
+void nulls(void (*f)(void*,const char*), void *d) { f(d, 0); }
+void fill(long long *xs, long long n) { for (long long i = 0; i < n; i++) xs[i] = i * i; }
+double total(const double *xs, long long n) { double s = 0; for (long long i = 0; i < n; i++) s += xs[i]; return s; }
+long long letters(const char *const *xs, long long n) { long long s = 0; for (long long i = 0; i < n; i++) s += strlen(xs[i]); return s; }
+long long after(const char *s, const long long *xs, long long n, void (*f)(void*), void *d) { f(d); long long t = strlen(s); for (long long i = 0; i < n; i++) t += xs[i]; return t; }
+C
+cat > "$T/cb.ari" <<'ARI'
+extern "cb.c" fn apply(f: fn(int) -> int, x: int) -> int
+extern "cb.c" fn store(f: fn(int) -> int)
+extern "cb.c" fn fire(x: int) -> int
+extern "cb.c" fn thrice(f: fn())
+extern "cb.c" fn done() -> int
+extern "cb.c" fn names(f: fn(string, float, bool))
+extern "cb.c" fn nulls(f: fn(string))
+extern "cb.c" fn fill(xs: [int])
+extern "cb.c" fn total(xs: [float]) -> float
+extern "cb.c" fn letters(xs: [string]) -> int
+extern "cb.c" fn after(s: string, xs: [int], f: fn()) -> int
+fn double(x: int) -> int return x * 2 end
+fn junk()
+  var xs: [string] = []
+  for i = 1, 300 do push(xs, "j" .. str(i)) end
+end
+fn save(n: int)
+  let word = "kept" .. str(n)
+  store(fn(x: int) -> int
+    print(word)
+    return x
+  end)
+end
+let k = 10
+print(apply(double, 21), apply(fn(x: int) -> int return x + k end, 5))
+save(7)
+junk()
+print(fire(8))
+var hits = [0]
+try thrice(fn() hits[1] += 1 error("inside") end) catch e print(e, hits[1], done()) end
+try print(apply(fn(x: int) -> int return x // 0 end, 1)) catch e print(e) end
+print(apply(fn(x: int) -> int
+  try return apply(fn(y: int) -> int error("nested") return y end, x) catch e print(e) end
+  return 5
+end, 1))
+names(fn(s: string, f: float, b: bool) junk() print(s, f, b) end)
+try nulls(fn(s: string) end) catch e print(e) end
+var xs = [0, 0, 0]
+fill(xs)
+let none: [string] = []
+print(xs, total([1.5, 2.0]), letters(["ab", "cde"]), letters(none))
+var grow = [1, 2, 3]
+print(after("hi" .. "ve", grow, fn() for i = 1, 100 do push(grow, i) end junk() end))
+fill([])
+apply(fn(x: int) -> int
+  error("not caught")
+  return x
+end, 1)
+ARI
+CB="42 15 kept7 8 inside 1 1 divide by zero nested 5 bee 1.5 true C passed no string to a callback [0, 1, 4] 3.5 5 0 10 runtime error, $T/cb.ari:46: not caught"
+for stress in "" 1; do
+  got=$(ARIS_GC_STRESS=$stress; [ -n "$stress" ] && export ARIS_GC_STRESS; timeout 60 ./aris run "$T/cb.ari" 2>&1 | tr "\n" " ")
+  if [ "$got" = "$CB " ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL callbacks (stress=$stress): $got"; fi
+done
+printf '#include <pthread.h>\nstatic void (*f)(void*); static void *d;\nstatic void *run(void *x) { f(d); return x; }\nvoid elsewhere(void (*g)(void*), void *e) { pthread_t t; f = g; d = e; pthread_create(&t, 0, run, 0); pthread_join(t, 0); }\n' > "$T/th.c"
+t 'thread other than the main one' 'link "pthread"\nextern "th.c" fn elsewhere(f: fn())\nelsewhere(fn() print("no") end)'
+t "callback's parameters" 'extern fn f(g: fn([int]))'
+t 'a callback returns' 'extern fn f(g: fn() -> string)'
+t 'lists can be passed to C' 'extern fn f(xs: [bool])'
+t 'C functions return' 'extern fn f() -> [int]'
 # graphics, checked against a stand-in for raylib (no window is opened)
 ${CC:-cc} -c -Istub stub/raylib.c -o "$T/r.o" && ar rcs "$T/libraylib.a" "$T/r.o"
 export C_INCLUDE_PATH="$PWD/stub" LIBRARY_PATH="$T"

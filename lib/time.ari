@@ -1,4 +1,4 @@
--- Dates and times:  import "lib/time.ari" as time
+-- Dates and times:  import "std/time.ari" as time
 -- A time is a count of seconds since 1970 (UTC).
 extern "time_shim.c" fn at_now() -> int
 extern "time_shim.c" fn at_format(t: int, format: string, utc: bool) -> string

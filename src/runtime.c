@@ -12,11 +12,13 @@ typedef struct{char*p;size_t n,cap;}Str;
 typedef struct Bld{Str s;const char*volatile*target;struct Bld*prev;}Bld;static Bld*ari_bld;
 typedef struct Try{jmp_buf j;struct Try*prev;int depth;Bld*bld;}Try;static Try*ari_top;static const char*ari_err;
 static const char*ari_dup(const char*s,size_t n);
-static void ari_fail(const char*m,int l){if(ari_top){ari_err="out of memory";if(strcmp(m,ari_err))ari_err=ari_dup(m,strlen(m));while(ari_bld!=ari_top->bld){*ari_bld->target=ari_bld->s.p;ari_bld=ari_bld->prev;}longjmp(ari_top->j,1);}fflush(stdout);if(l)fprintf(stderr,"runtime error, %s:%d: %s\n",ari_files[l>>20],l&0xFFFFF,m);else fprintf(stderr,"runtime error: %s\n",m);exit(1);}
+static int ari_errline;
+static void ari_fail(const char*m,int l){if(ari_top){ari_errline=l;ari_err="out of memory";if(strcmp(m,ari_err))ari_err=ari_dup(m,strlen(m));while(ari_bld!=ari_top->bld){*ari_bld->target=ari_bld->s.p;ari_bld=ari_bld->prev;}longjmp(ari_top->j,1);}fflush(stdout);if(l)fprintf(stderr,"runtime error, %s:%d: %s\n",ari_files[l>>20],l&0xFFFFF,m);else fprintf(stderr,"runtime error: %s\n",m);exit(1);}
 /* conservative mark-and-sweep collector: roots are the stack, registers and globals */
 typedef struct{char*p;size_t n;int mark;}Obj;
 static Obj*objs;static size_t nobj,capobj,*todo,ntodo,live,limit=1<<22;static char*ari_bottom;static int ari_stress;
 static void ari_roots(void);
+static void ari_mark_callbacks(void);
 static int by_addr(const void*a,const void*b){const char*x=((const Obj*)a)->p,*y=((const Obj*)b)->p;return x<y?-1:x>y;}
 static void ari_mark(uintptr_t w){size_t lo=0,hi=nobj;while(lo<hi){size_t m=(lo+hi)/2;if((uintptr_t)objs[m].p<=w)lo=m+1;else hi=m;}
  if(!lo)return;Obj*o=&objs[lo-1];if(w<(uintptr_t)o->p+o->n&&!o->mark){o->mark=1;todo[ntodo++]=lo-1;}}
@@ -28,8 +30,8 @@ static void ari_order(void){size_t fresh=nobj-nsorted;if(!fresh)return;qsort(obj
  Obj*t=malloc(fresh*sizeof*t);if(!t){qsort(objs,nobj,sizeof*objs,by_addr);return;}memcpy(t,objs+nsorted,fresh*sizeof*t);
  size_t i=nsorted,j=fresh,k=nobj;while(j){if(i&&objs[i-1].p>t[j-1].p)objs[--k]=objs[--i];else objs[--k]=t[--j];}free(t);}
 static void ari_forget_hashes(void);
-static void ari_collect(void){ari_forget_hashes();ari_last=0;jmp_buf regs;setjmp(regs);ari_order();ntodo=0;
- ari_stack();ari_roots();
+static void ari_collect(void){ari_forget_hashes();ari_last=0;__builtin_unwind_init();jmp_buf regs;setjmp(regs);ari_order();ntodo=0;
+ ari_stack();ari_roots();ari_mark_callbacks();
  while(ntodo){Obj o=objs[todo[--ntodo]];for(size_t i=0;i+8<=o.n;i+=8){uintptr_t w;memcpy(&w,o.p+i,8);ari_mark(w);}}
  size_t k=0;live=0;for(size_t i=0;i<nobj;i++){if(objs[i].mark){objs[i].mark=0;live+=objs[i].n;objs[k++]=objs[i];}else free(objs[i].p);}
  nobj=nsorted=k;limit=live*2+(1<<22);}
@@ -47,7 +49,8 @@ static void*ari_at(List*x,long long i,int l){if(i<1||i>x->len)ari_fail("index ou
 static void*ari_pop(List*x,int l){if(!x->len)ari_fail("pop from an empty list",l);return x->data+x->size*--x->len;}
 static const char*ari_dup(const char*s,size_t n){char*r=ari_gc(n+1);memcpy(r,s,n);r[n]=0;return r;}
 static const char*ari_last;static size_t ari_lastn;
-static size_t ari_slen(const char*s){if(s!=ari_last){ari_lastn=strlen(s);ari_last=s;}return ari_lastn;}
+/* only long strings are remembered, so measuring a short one does not forget the long one */
+static size_t ari_slen(const char*s){if(s==ari_last)return ari_lastn;size_t n=strlen(s);if(n>64){ari_lastn=n;ari_last=s;}return n;}
 static const char*ari_char(const char*s,long long i,int l){static char one[256][2];if(i<1||i>(long long)ari_slen(s))ari_fail("index out of range",l);
  unsigned char c=s[i-1];one[c][0]=c;return one[c];}
 static const char*ari_join(const char*a,const char*b);
@@ -170,7 +173,7 @@ static const char*ari_case(const char*s,int up){char*r=(char*)ari_dup(s,strlen(s
 static const char*ari_upper(const char*s,int l){(void)l;return ari_case(s,1);}static const char*ari_lower(const char*s,int l){(void)l;return ari_case(s,0);}
 static long long ari_find_text(const char*s,const char*t,int l){(void)l;const char*p=strstr(s,t);return p?p-s+1:0;}
 static const char*ari_replace(const char*s,const char*a,const char*b,int l){if(!*a)ari_fail("replace needs something to look for",l);return ari_join_list(ari_split(s,a,l),b,l);}
-static const char*ari_substring(const char*s,long long i,long long j,int l){long long n=strlen(s);if(i<1||j>n||i>j+1)ari_fail("substring out of range",l);return ari_dup(s+i-1,j-i+1);}
+static const char*ari_substring(const char*s,long long i,long long j,int l){long long n=ari_slen(s);if(i<1||j>n||i>j+1)ari_fail("substring out of range",l);return ari_dup(s+i-1,j-i+1);}
 static _Bool ari_starts_with(const char*s,const char*t,int l){(void)l;return !strncmp(s,t,strlen(t));}
 static _Bool ari_ends_with(const char*s,const char*t,int l){(void)l;size_t a=strlen(s),b=strlen(t);return a>=b&&!strcmp(s+a-b,t);}
 static double ari_sin(double v,int l){(void)l;return sin(v);}static double ari_cos(double v,int l){(void)l;return cos(v);}
@@ -235,6 +238,21 @@ static long long ari_secure_random(long long lo,long long hi,int l){if(hi<lo)ari
  unsigned long long span=(unsigned long long)hi-(unsigned long long)lo+1,v;do ari_entropy(&v,8);while(span&&v<(0-span)%span);
  return (long long)((unsigned long long)lo+(span?v%span:v));}
 static void ari_forget_hashes(void){memset(ari_hashes,0,sizeof ari_hashes);}
+/* ---------- callbacks from C ---------- */
+/* C keeps function values where the collector cannot see them, so each one passed out is kept for good */
+static Clo**ari_kept;static size_t nkept,capkept;
+static size_t ari_kept_slot(Clo*f){size_t i=((uintptr_t)f>>4)&(capkept-1);while(ari_kept[i]&&ari_kept[i]!=f)i=(i+1)&(capkept-1);return i;}
+static void*ari_keep_callback(Clo*f){
+ if((nkept+1)*2>capkept){Clo**old=ari_kept;size_t n=capkept;capkept=n?n*2:64;ari_kept=calloc(capkept,sizeof*ari_kept);if(!ari_kept)ari_fail("out of memory",0);
+  for(size_t i=0;i<n;i++)if(old[i])ari_kept[ari_kept_slot(old[i])]=old[i];free(old);}
+ size_t i=ari_kept_slot(f);if(!ari_kept[i]){ari_kept[i]=f;nkept++;}return f;}
+static const char*ari_pending;static int ari_pending_line;   /* an error waiting for C to return */
+static void ari_mark_callbacks(void){for(size_t i=0;i<capkept;i++)if(ari_kept[i])ari_mark((uintptr_t)ari_kept[i]);if(ari_pending)ari_mark((uintptr_t)ari_pending);}
+static __thread int ari_on_main;
+static void ari_check_thread(void){if(!ari_on_main){fputs("runtime error: C called back on a thread other than the main one\n",stderr);_exit(1);}}
+static void ari_raise_pending(void){if(ari_pending){const char*m=ari_pending;ari_pending=0;ari_fail(m,ari_pending_line);}}
+/* keeps a value where the collector can find it until this point, because C is still using it */
+#define ARI_HOLD(p) __asm__ volatile(""::"r"(p):"memory")
 /* ---------- tasks: each runs in its own process, so nothing is shared and nothing can race ---------- */
 #define MAXTASKS 256
 static struct{pid_t pid;int fd;}ari_tasks[MAXTASKS];

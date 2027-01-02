@@ -5,7 +5,7 @@ static int spawn(char *const argv[]) {
 }
 int main(int argc, char **argv) {
   const char *cmd = 0, *o = 0; char *rest[64] = {0}; int nrest = 0;
-  if (argc == 2 && !strcmp(argv[1], "version")) { puts("Aristaeus 0.13.0"); return 0; }
+  if (argc == 2 && !strcmp(argv[1], "version")) { puts("Aristaeus 0.14.0"); return 0; }
   if (argc == 3 && !strcmp(argv[1], "new")) return new_project(argv[2]);
   if (argc == 2 && !strcmp(argv[1], "install")) return install();
   if (argc == 2 && !strcmp(argv[1], "update")) return update();
@@ -17,7 +17,7 @@ int main(int argc, char **argv) {
   }
   if (!cmd || !path || (strcmp(cmd,"run") && strcmp(cmd,"build") && strcmp(cmd,"check"))) {
     fputs("usage: aris run|build|check file.ari [-o name] [--json]\n       aris new NAME | add NAME GIT_URL [TAG] | install | update | version\n", stderr); return 2; }
-  lex(path, 0, 0); addtok(T_EOF, "end of file", 11, toks && ntok ? toks[ntok-1].line : 1); join_modules(); compile();
+  lex(path, 0, 0, 0); addtok(T_EOF, "end of file", 11, toks && ntok ? toks[ntok-1].line : 1); join_modules(); compile();
   if (!strcmp(cmd, "check")) { if (json) puts("{\"ok\":true}"); return 0; }
   char dir[] = "/tmp/arisXXXXXX", cfile[64], exe[64]; if (!mkdtemp(dir)) die(0, "can't make a temp folder");
   snprintf(cfile, 64, "%s/out.c", dir); snprintf(exe, 64, "%s/out", dir);
@@ -26,6 +26,12 @@ int main(int argc, char **argv) {
   char *cc = getenv("CC"); if (!cc) cc = "cc";
   char efile[64], eobj[64]; snprintf(efile, 64, "%s/ext.c", dir); snprintf(eobj, 64, "%s/ext.o", dir);
   int r = 0;
+  /* the C files of built-in libraries are written out next to the generated code */
+  char *written[128];
+  for (int i = 0; i < ncsources; i++) { written[i] = 0; if (!csource_std[i]) continue;
+    const char *text = std_text(csources[i]); if (!text) die(0, "there is no std/%s", csources[i]);
+    Buf b = {0}; out(&b, "%s/%s", dir, csources[i]); FILE *s = fopen(b.s, "w"); if (!s) die(0, "can't write temp file");
+    fputs(text, s); fclose(s); written[i] = csources[i] = b.s; }
   if (nexterns) { FILE *x = fopen(efile, "w"); if (!x) die(0, "can't write temp file"); fputs(E.s, x); fclose(x);
     char *strict[] = {cc, "-O2", "-fwrapv", "-Werror=implicit-function-declaration", "-Werror=int-conversion", "-Werror=incompatible-pointer-types",
 #ifdef __APPLE__
@@ -47,6 +53,7 @@ int main(int argc, char **argv) {
   args[n++] = "-lm"; args[n] = 0;
   if (!r) r = spawn(args);
   if (!r && !build) { rest[0] = exe; r = spawn(rest); }
+  for (int i = 0; i < ncsources; i++) if (written[i]) unlink(written[i]);
   unlink(cfile); unlink(exe); if (nexterns) { unlink(efile); unlink(eobj); } rmdir(dir);
   if (r && build) die(0, "C compiler failed");
   if (r && uses_gfx) fputs("note: graphics programs need raylib installed (see docs/GRAPHICS.md)\n", stderr);

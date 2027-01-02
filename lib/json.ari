@@ -1,4 +1,4 @@
--- JSON reading and writing:  import "lib/json.ari" as json
+-- JSON reading and writing:  import "std/json.ari" as json
 enum Value
   Null
   Bool(bool)
@@ -53,6 +53,7 @@ fn read_text(r: Reader) -> string
     let c = r.text[r.at]
     r.at += 1
     if c == "\"" then return join(parts, "") end
+    if ord(c) < 32 then error(`bad JSON: unescaped control character at position {r.at - 1}`) end
     if c ~= "\\" then
       push(parts, c)
       continue
@@ -68,14 +69,53 @@ fn read_text(r: Reader) -> string
     elseif e == "\"" or e == "\\" or e == "/" then push(parts, e)
     elseif e == "u" then
       var n = hex4(r)
-      if n >= 55296 and n < 56320 and r.at + 1 <= len(r.text) and r.text[r.at] == "\\" then
+      -- 0xD800-0xDBFF must be followed by \u and 0xDC00-0xDFFF; neither may appear alone
+      if n >= 56320 and n < 57344 then error("bad JSON: unpaired \\u surrogate") end
+      if n >= 55296 and n < 56320 then
+        if r.at + 1 > len(r.text) or r.text[r.at] ~= "\\" or r.text[r.at + 1] ~= "u" then error("bad JSON: unpaired \\u surrogate") end
         r.at += 2
-        n = 65536 + (n - 55296) * 1024 + (hex4(r) - 56320)
+        let low = hex4(r)
+        if low < 56320 or low >= 57344 then error("bad JSON: unpaired \\u surrogate") end
+        n = 65536 + (n - 55296) * 1024 + (low - 56320)
       end
       push(parts, utf8(n))
     else error("bad JSON: unknown escape")
     end
   end
+end
+
+fn digits(s: string, at: int) -> int
+  var i = at
+  while i <= len(s) and contains("0123456789", s[i]) do i += 1 end
+  return i
+end
+
+-- JSON's number grammar:  -? (0 | [1-9][0-9]*) (.[0-9]+)? ([eE] [+-]? [0-9]+)?
+fn is_number(s: string) -> bool
+  let n = len(s)
+  var i = 1
+  if i <= n and s[i] == "-" then i += 1 end
+  if i > n then return false end
+  if s[i] == "0" then
+    i += 1
+  elseif contains("123456789", s[i]) then
+    i = digits(s, i)
+  else
+    return false
+  end
+  if i <= n and s[i] == "." then
+    let after = digits(s, i + 1)
+    if after == i + 1 then return false end
+    i = after
+  end
+  if i <= n and contains("eE", s[i]) then
+    i += 1
+    if i <= n and contains("+-", s[i]) then i += 1 end
+    let after = digits(s, i)
+    if after == i then return false end
+    i = after
+  end
+  return i > n
 end
 
 fn read_value(r: Reader) -> Value
@@ -115,7 +155,8 @@ fn read_value(r: Reader) -> Value
     elseif word == "false" then result = Value.Bool(false)
     elseif word ~= "null" then
       let n = parse_float(word, 0.0)
-      if word == "" or n ~= parse_float(word, 1.0) or n - n ~= 0.0 then error(`bad JSON at position {start}`) end
+      -- n - n is not 0 for a number too large for a float
+      if not is_number(word) or n - n ~= 0.0 then error(`bad JSON at position {start}`) end
       result = Value.Num(n)
     end
   end
@@ -152,6 +193,7 @@ fn stringify(v: Value) -> string
   case Value.Null then return "null"
   case Value.Bool(b) then return str(b)
   case Value.Num(n) then
+    if n - n ~= 0.0 then error("JSON has no way to write infinity or NaN") end
     if abs(n) < 1e15 and to_float(floor(n)) == n then return str(floor(n)) end
     return str(n)
   case Value.Text(s) then return quote(s)

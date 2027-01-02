@@ -19,23 +19,46 @@
 `run` and `read_file` stop with an error on binary data; use `run_bytes` and `read_bytes`.
 
 ## Libraries
-Import from the `lib` folder.
+They are built into `aris`, so `import "std/NAME.ari"` works from any folder. The source is in
+`lib/`.
 
-| File | Has |
+| Import | Has |
 |---|---|
-| `list.ari` | `map` `filter` `reduce` `index_of` |
-| `option.ari` | `or_else` `is_some` |
-| `json.ari` | `parse` `stringify` |
-| `http.ari` | `get` `post`, including https (needs `curl`) |
-| `sqlite.ari` | `open` `query` `close` (needs `libsqlite3-dev`) |
-| `time.ari` | `now` `format` `date_utc` `parse_utc` |
-| `tcp.ari` | `listen` `accept` `connect` `receive` `send_line` `close`, many connections |
+| `std/list.ari` | `map` `filter` `reduce` `index_of` |
+| `std/option.ari` | `or_else` `is_some` |
+| `std/json.ari` | `parse` `stringify` |
+| `std/http.ari` | `get` `post`, including https (needs `curl`) |
+| `std/sqlite.ari` | `open` `query` `close` (needs `libsqlite3-dev`) |
+| `std/time.ari` | `now` `format` `format_utc` `date_utc` `parse_utc` |
+| `std/tcp.ari` | `listen` `listen_public` `accept` `connect` `receive` `send_line` `close` |
+
+### JSON
+`parse` is strict and raises an error on anything that is not valid JSON. Two limits: `\u0000`
+is rejected because strings can't hold a zero byte, and raw bytes in text are not checked for
+valid UTF-8. All numbers are floats, so very large integers lose precision.
 
 ```lua
-import "../lib/json.ari" as json
+import "std/json.ari" as json
 
 match json.parse("{\"jars\": 3}")
 case json.Value.Object(fields) then print(json.stringify(fields["jars"]))
 case json.Value.Null, json.Value.Bool, json.Value.Num, json.Value.Text, json.Value.List then print("not an object")
+end
+```
+
+### HTTP
+`get(url)` and `post(url, content_type, data)` return the HTTP status and the body.
+A 404 or 500 is a normal return. A request that gets no answer raises an error. Only `http` and
+`https` are allowed, redirects are followed, and a request gives up after 30 seconds. The body
+must be text.
+
+```lua
+import "std/http.ari" as http
+
+try
+  let status, body = http.get("https://example.com")
+  if status == 200 then print(body) else print("server said", status) end
+catch e
+  print(e)
 end
 ```

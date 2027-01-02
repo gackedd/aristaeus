@@ -1,0 +1,16 @@
+-- builds about 3 MB of JSON, then times parsing it
+import "std/json.ari" as json
+
+var rows: [string] = []
+for i = 1, 40000 do
+  push(rows, `\{"id":{i},"name":"bee {i}","ok":true,"score":{i}.5,"tags":["a","b"]}`)
+end
+let text = "[" .. join(rows, ",") .. "]"
+
+let start = clock_seconds()
+let v = json.parse(text)
+let took = clock_seconds() - start
+match v
+case json.Value.List(items) then print(`{len(items)} rows, {len(text)} bytes, parsed in {took} s`)
+case json.Value.Null, json.Value.Bool, json.Value.Num, json.Value.Text, json.Value.Object then error("wrong shape")
+end

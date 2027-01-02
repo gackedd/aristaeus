@@ -1,4 +1,4 @@
--- Helpers for the built-in Option<T>:  import "lib/option.ari"
+-- Helpers for the built-in Option<T>:  import "std/option.ari"
 fn or_else<T>(o: Option<T>, fallback: T) -> T
   match o
   case Option.Some(v) then return v

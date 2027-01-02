@@ -1,4 +1,4 @@
--- TCP servers and clients with any number of connections:  import "lib/tcp.ari" as tcp
+-- TCP servers and clients with any number of connections:  import "std/tcp.ari" as tcp
 -- Text is sent as lines. There is no encryption.
 extern "tcp_shim.c" fn an_listen(port: int, everyone: bool) -> int
 extern "tcp_shim.c" fn an_accept(server: int, wait_ms: int) -> int

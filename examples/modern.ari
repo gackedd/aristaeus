@@ -1,5 +1,5 @@
 -- enums, match, generics, function values and error handling
-import "../lib/list.ari"
+import "std/list.ari"
 
 enum Kind Worker, Drone, Queen end
 
