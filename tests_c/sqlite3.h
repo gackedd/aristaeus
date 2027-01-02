@@ -8,3 +8,7 @@ int sqlite3_open(const char*, sqlite3**); int sqlite3_close(sqlite3*); const cha
 int sqlite3_prepare_v2(sqlite3*, const char*, int, sqlite3_stmt**, const char**);
 int sqlite3_bind_text(sqlite3_stmt*, int, const char*, int, void(*)(void*)); int sqlite3_bind_parameter_count(sqlite3_stmt*);
 int sqlite3_step(sqlite3_stmt*); int sqlite3_column_count(sqlite3_stmt*); const unsigned char *sqlite3_column_text(sqlite3_stmt*, int); int sqlite3_finalize(sqlite3_stmt*);
+#define SQLITE_INTEGER 1
+#define SQLITE_FLOAT 2
+#define SQLITE_NULL 5
+int sqlite3_column_type(sqlite3_stmt*, int); long long sqlite3_column_int64(sqlite3_stmt*, int); double sqlite3_column_double(sqlite3_stmt*, int);

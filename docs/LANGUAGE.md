@@ -168,6 +168,8 @@ catch problem
 end
 ```
 `try` catches `error()` and runtime errors such as a bad index or missing file.
+An error that nothing catches stops the program and lists the lines that called the failing
+function. The list does not cross into a task started with `spawn`.
 
 ## Modules and packages
 `import "other.ari"` shares its names. `import "other.ari" as o` keeps them behind `o.`.

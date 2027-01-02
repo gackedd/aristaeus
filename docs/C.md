@@ -65,7 +65,7 @@ back as the first argument.
     }
 
 ```lua
-extern "shim.c" fn each(count: int, f: fn(int))
+extern "shim.c" fn each(count: int, f: scoped fn(int))
 var total = [0]
 each(3, fn(i: int) total[1] += i end)
 print(total[1])      -- 6
@@ -84,7 +84,9 @@ Libraries that order the arguments differently need a small C function of your o
   Never call one from a signal handler.
 - **Memory:** every different function value passed to C is kept for the life of the program,
   because C may still hold it. A named function, or one closure reused, costs nothing extra.
-  Creating a new closure for each call, for example every frame of a game, grows memory.
+- If C only calls the function **during this call** and never stores it, write `scoped fn(...)`.
+  It is then freed like any other value, so you can create a new closure every time. If C does
+  store a scoped callback and calls it later, the program can crash or corrupt memory.
 
 ## Rules
 - A string passed to C is read-only and is only valid during the call. Copy it if C keeps it.

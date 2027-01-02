@@ -1,7 +1,7 @@
 # Roadmap to 1.0
 
 Done recently: callbacks from C, passing lists to C, built-in `std/` libraries, HTTP status codes,
-strict JSON.
+strict JSON, sorting with a comparison, call traces.
 
 Needed before 1.0:
 - Windows without WSL

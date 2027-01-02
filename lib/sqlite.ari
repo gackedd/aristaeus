@@ -11,6 +11,17 @@ extern "sqlite_shim.c" fn aq_step(stmt: ptr) -> int
 extern "sqlite_shim.c" fn aq_columns(stmt: ptr) -> int
 extern "sqlite_shim.c" fn aq_column(stmt: ptr, i: int) -> string
 extern "sqlite_shim.c" fn aq_finish(stmt: ptr)
+extern "sqlite_shim.c" fn aq_type(stmt: ptr, i: int) -> int
+extern "sqlite_shim.c" fn aq_int(stmt: ptr, i: int) -> int
+extern "sqlite_shim.c" fn aq_double(stmt: ptr, i: int) -> float
+
+-- one value of a row, from query_typed
+enum SqlValue
+  Null,
+  Int(int),
+  Float(float),
+  Text(string)
+end
 
 fn open(path: string) -> ptr
   let db = aq_open(path)
@@ -22,9 +33,7 @@ fn close(db: ptr)
   aq_close(db)
 end
 
--- Runs one statement. Put values in `params` and `?` in the SQL; never paste user input into SQL.
--- Every value comes back as text, and NULL comes back as "".
-fn query(db: ptr, sql: string, params: [string]) -> [[string]]
+fn sql_start(db: ptr, sql: string, params: [string]) -> ptr
   let stmt = aq_prepare(db, sql)
   if is_null(stmt) then error(`bad SQL (one statement only): {aq_error(db)}`) end
   if aq_params(stmt) ~= len(params) then
@@ -37,19 +46,47 @@ fn query(db: ptr, sql: string, params: [string]) -> [[string]]
       error(aq_error(db))
     end
   end
+  return stmt
+end
+
+-- true while there is another row; finishes the statement after the last one or on an error
+fn sql_next(db: ptr, stmt: ptr) -> bool
+  let state = aq_step(stmt)
+  if state == 1 then return true end
+  let problem = aq_error(db)
+  aq_finish(stmt)
+  if state < 0 then error(problem) end
+  return false
+end
+
+-- Runs one statement. Put values in `params` and `?` in the SQL; never paste user input into SQL.
+-- Every value comes back as text, and NULL comes back as "". Use query_typed to tell them apart.
+fn query(db: ptr, sql: string, params: [string]) -> [[string]]
+  let stmt = sql_start(db, sql, params)
   var rows: [[string]] = []
-  while true do
-    let state = aq_step(stmt)
-    if state == 0 then break end
-    if state < 0 then
-      let problem = aq_error(db)
-      aq_finish(stmt)
-      error(problem)
-    end
+  while sql_next(db, stmt) do
     var row: [string] = []
     for i = 0, aq_columns(stmt) - 1 do push(row, aq_column(stmt, i)) end
     push(rows, row)
   end
-  aq_finish(stmt)
+  return rows
+end
+
+-- The same, keeping NULL and number types. A blob comes back as text, cut at its first zero byte.
+fn query_typed(db: ptr, sql: string, params: [string]) -> [[SqlValue]]
+  let stmt = sql_start(db, sql, params)
+  var rows: [[SqlValue]] = []
+  while sql_next(db, stmt) do
+    var row: [SqlValue] = []
+    for i = 0, aq_columns(stmt) - 1 do
+      let kind = aq_type(stmt, i)
+      if kind == 1 then push(row, SqlValue.Int(aq_int(stmt, i)))
+      elseif kind == 2 then push(row, SqlValue.Float(aq_double(stmt, i)))
+      elseif kind == 5 then push(row, SqlValue.Null)
+      else push(row, SqlValue.Text(aq_column(stmt, i)))
+      end
+    end
+    push(rows, row)
+  end
   return rows
 end

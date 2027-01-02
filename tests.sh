@@ -124,6 +124,7 @@ t '{1: ["v1"], 2: ["v2"]} true' 'var m: {int: [string]} = {}\nfor i = 1, 2 do m[
 unset ARIS_GC_STRESS
 # a whole program from a file: the output (newlines as spaces) must equal the expected text
 same() { got=$(timeout 60 ./aris run "$3" 2>/dev/null | tr "\n" " "); if [ "$got" = "$2 " ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1: got [$got] want [$2]"; fi; }
+all_output() { got=$(timeout 60 ./aris run "$3" 2>&1 | tr "\n" " "); if [ "$got" = "$2 " ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL $1: got [$got] want [$2]"; fi; }
 # web library, against a server on this computer
 if command -v curl >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
 cat > "$T/srv.py" <<'PY'
@@ -281,7 +282,18 @@ SQL=$(ldconfig -p 2>/dev/null | awk '/libsqlite3\.so\.0 /{print $NF; exit}')
 if [ -f /usr/include/sqlite3.h ] || [ -n "$SQL" ]; then
   if [ ! -f /usr/include/sqlite3.h ]; then ln -sf "$SQL" "$T/libsqlite3.so"; export C_INCLUDE_PATH="$PWD/tests_c" LIBRARY_PATH="$T"; fi
   t 'Ann 1 O'"'"'Hara; drop table p 2 bad SQL' "import \"sqlite.ari\" as db\\nlet d = db.open(\"$T/t.db\")\\ndb.query(d, \"create table p (name text, n integer)\", [])\\ndb.query(d, \"insert into p values (?, ?)\", [\"Ann\", \"1\"])\\ndb.query(d, \"insert into p values (?, ?)\", [\"O'Hara; drop table p\", \"2\"])\\nfor r in db.query(d, \"select * from p order by n\", []) do print(r[1], r[2]) end\\ntry db.query(d, \"select 1; drop table p\", []) catch e print(substring(e, 1, 7)) end\\ndb.close(d)"
+  t '[[Null, Text(""), Int(9007199254740993), Float(1.5), Text("t")]] ["", "", "9007199254740993", "1.5", "t"]' "import \"std/sqlite.ari\" as db\\nlet d = db.open(\":memory:\")\\nlet q = \"select null, '', 9007199254740993, 1.5, 't'\"\\nprint(db.query_typed(d, q, []), db.query(d, q, [])[1])\\ndb.close(d)"
   unset C_INCLUDE_PATH LIBRARY_PATH
+fi
+# a server that never accepts: once its queue is full, connecting must give up in time
+if command -v python3 >/dev/null 2>&1 && [ "$(uname)" = Linux ]; then
+  python3 -c 'import socket,time,sys,os
+s=socket.socket();s.bind(("127.0.0.1",0));s.listen(0)
+f=socket.socket();f.connect(s.getsockname())
+open(sys.argv[1]+".tmp","w").write(str(s.getsockname()[1]));os.rename(sys.argv[1]+".tmp",sys.argv[1]);time.sleep(30)' "$T/full" & FULL=$!
+  for i in $(seq 100); do [ -f "$T/full" ] && break; sleep 0.1; done
+  t 'gave up true' "import \"std/tcp.ari\" as tcp\\nlet start = clock_seconds()\\ntry\\n  for i = 1, 3 do let c = tcp.connect_timeout(\"127.0.0.1\", $(cat "$T/full"), 300) end\\ncatch e print(\"gave up\", clock_seconds() - start < 5.0) end"
+  kill $FULL; wait $FULL 2>/dev/null
 fi
 # tasks run side by side and hand back a string
 t 'a1 a2 a3 caught: no such task 200000' 'fn job(i: int) -> fn() -> string return fn() -> string wait(0.2) return "a" .. str(i) end end\nlet start = clock_seconds()\nvar ts: [int] = []\nfor i = 1, 3 do push(ts, spawn(job(i))) end\nvar out: [string] = []\nfor h in ts do push(out, await(h)) end\ncheck clock_seconds() - start < 0.55\ntry print(await(ts[1])) catch e\n let big = spawn(fn() -> string\n  var s = ""\n  for i = 1, 200000 do s ..= "x" end\n  return s\n end)\n print(join(out, " "), "caught:", substring(e, 1, 12), len(await(big)))\nend'
@@ -351,6 +363,80 @@ ARI
 same "std imports" '[1] 1970 true [2] 3 mine' "$T/far/away/p.ari"
 t 'there is no std/nope.ari' 'import "std/nope.ari"'
 t 'too many parameters' "extern fn f($(seq -s ', ' -f 'a%g: int' 1 17))"
+# full precision in JSON
+t '[3.141592653589793,1234567890123456,0.1,0.30000000000000004,1e+300,-7] 0.1 2.0' 'import "std/json.ari" as json\nprint(json.stringify(json.parse("[3.141592653589793, 1234567890123456, 0.1, 0.30000000000000004, 1e300, -7]")), float_text(0.1), float_text(2))'
+# runtime errors say who called
+printf 'fn c()\n  let x = [1]\n  print(x[2])\nend\nfn b() c() end\nlet a = fn() b() end\na()\n' > "$T/trace.ari"
+all_output trace "runtime error, $T/trace.ari:3: index out of range   called from $T/trace.ari:5   called from $T/trace.ari:6   called from $T/trace.ari:7" "$T/trace.ari"
+t 'more calls' 'fn d(n: int) if n == 0 then error("deep") end d(n - 1) end\nd(100)'
+printf 'fn bad() error("x") end\nfn ok() end\ntry bad() catch e end\nok()\nfn z() print([1][2]) end\nz()\n' > "$T/trace2.ari"
+all_output "trace after catch" "runtime error, $T/trace2.ari:5: index out of range   called from $T/trace2.ari:6" "$T/trace2.ari"
+# sorting with a comparison
+cat > "$T/sort.ari" <<'ARI'
+struct Bee
+  name: string
+  jars: int
+end
+fn more(a: Bee, b: Bee) -> bool return a.jars > b.jars end
+var bees = [Bee("a", 2), Bee("b", 9), Bee("c", 2), Bee("d", 5)]
+sort(bees, more)
+var names = ""
+for b in bees do names ..= b.name end
+var xs = [3, 1, 2]
+xs.sort(fn(a: int, b: int) -> bool return a > b end)
+var flags = [true, false, true]
+sort(flags, fn(a: bool, b: bool) -> bool return b and not a end)
+var empty: [int] = []
+sort(empty, fn(a: int, b: int) -> bool return a < b end)
+var big: [string] = []
+for i = 1, 500 do push(big, str(i * 7919 % 500)) end
+sort(big, fn(a: string, b: string) -> bool
+  let keep = [a .. "!", b .. "!"]
+  return to_int(a) < to_int(b)
+end)
+print(names, xs, flags, big[1], big[2], big[500])
+try sort(xs, fn(a: int, b: int) -> bool error("stop") return true end) catch e print(e, xs) end
+try sort(xs, fn(a: int, b: int) -> bool push(xs, 1) return a < b end) catch e print(e) end
+var seen = ""
+fn look(a: int, b: int) -> bool
+  check len(seen) > 0
+  return a < b
+end
+for i = 1, 3 do
+  seen ..= "s"
+  sort(xs, look)
+end
+print(seen)
+ARI
+SORTED='bdac [3, 2, 1] [false, true, true] 0 1 499 stop [3, 2, 1] the list changed size while it was being sorted sss'
+same sort "$SORTED" "$T/sort.ari"
+export ARIS_GC_STRESS=1
+same "sort while collecting" "$SORTED" "$T/sort.ari"
+unset ARIS_GC_STRESS
+t 'the comparison must be' 'var a = [1]\nsort(a, fn(x: int) -> bool return true end)'
+# long strings used in turn must not be measured again each time
+printf 'var a = "x"\nvar b = "y"\nfor i = 1, 19 do a ..= a end\nfor i = 1, 19 do b ..= b end\nvar n = 0\nfor i = 1, len(a) do if a[i] ~= b[i] then n += 1 end end\nprint(n)\n' > "$T/two.ari"
+same "two long strings" 524288 "$T/two.ari"
+# characters as opposed to bytes
+t '5 6 é ["h", "é"] 3' 'import "std/utf8.ari" as utf8\nprint(utf8.length("héllo"), len("héllo"), utf8.sub("héllo", 2, 2), utf8.chars("hé"), utf8.length("a€🐝"))'
+# callbacks that C does not keep
+printf 'void each(long long n, void (*f)(void*,long long), void *d) { for (long long i = 1; i <= n; i++) f(d, i); }\n' > "$T/each.c"
+cat > "$T/scoped.ari" <<'ARI'
+extern "each.c" fn each(n: int, f: scoped fn(int))
+var total = [0]
+for i = 1, 300 do
+  let s = "v" .. str(i)
+  each(3, fn(x: int)
+    let junk = s .. str(x)
+    total[1] += x + len(s) - len(s)
+  end)
+end
+print(total[1])
+ARI
+same "scoped callbacks" 1800 "$T/scoped.ari"
+export ARIS_GC_STRESS=1
+same "scoped callbacks while collecting" 1800 "$T/scoped.ari"
+unset ARIS_GC_STRESS
 # calling back from C, and lists passed to C
 cat > "$T/cb.c" <<'C'
 #include <string.h>
@@ -418,7 +504,7 @@ apply(fn(x: int) -> int
   return x
 end, 1)
 ARI
-CB="42 15 kept7 8 inside 1 1 divide by zero nested 5 bee 1.5 true C passed no string to a callback [0, 1, 4] 3.5 5 0 10 runtime error, $T/cb.ari:46: not caught"
+CB="42 15 kept7 8 inside 1 1 divide by zero nested 5 bee 1.5 true C passed no string to a callback [0, 1, 4] 3.5 5 0 10 runtime error, $T/cb.ari:46: not caught   called from $T/cb.ari:45"
 for stress in "" 1; do
   got=$(ARIS_GC_STRESS=$stress; [ -n "$stress" ] && export ARIS_GC_STRESS; timeout 60 ./aris run "$T/cb.ari" 2>&1 | tr "\n" " ")
   if [ "$got" = "$CB " ]; then pass=$((pass+1)); else fail=$((fail+1)); echo "FAIL callbacks (stress=$stress): $got"; fi

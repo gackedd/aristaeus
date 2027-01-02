@@ -194,8 +194,8 @@ fn stringify(v: Value) -> string
   case Value.Bool(b) then return str(b)
   case Value.Num(n) then
     if n - n ~= 0.0 then error("JSON has no way to write infinity or NaN") end
-    if abs(n) < 1e15 and to_float(floor(n)) == n then return str(floor(n)) end
-    return str(n)
+    if abs(n) <= 9007199254740992.0 and to_float(floor(n)) == n then return str(floor(n)) end
+    return float_text(n)
   case Value.Text(s) then return quote(s)
   case Value.List(items) then
     var parts: [string] = []

@@ -51,7 +51,7 @@ static const Native natives[] = {
   {"sin","f",'f',0}, {"cos","f",'f',0}, {"atan2","ff",'f',0}, {"pow","ff",'f',0}, {"floor","f",'i',0}, {"ceil","f",'i',0}, {"round","f",'i',0},
   {"args","",'L',0}, {"env","s",'s',0}, {"exit","i",'v',0},
   {"error","s",'v',0}, {"is_null","p",'b',0}, {"null_ptr","",'p',0}, {"net_host_public","i",'v',0}, {"ord","s",'i',0}, {"chr","i",'s',0}, {"list_dir","s",'L',0}, {"read_bytes","s",'I',0}, {"write_bytes","sI",'v',0}, {"input_ready","",'b',0},
-  {"mouse_right","",'b',1}, {"mouse_clicked","",'b',1}, {"mouse_wheel","",'f',1}, {"text_font","ssffis",'v',1}, {"lerp","fff",'f',0}, {"parse_int","si",'i',0}, {"parse_float","sf",'f',0}, {"rgb","iii",'s',0},
+  {"mouse_right","",'b',1}, {"mouse_clicked","",'b',1}, {"mouse_wheel","",'f',1}, {"text_font","ssffis",'v',1}, {"lerp","fff",'f',0}, {"float_text","f",'s',0}, {"parse_int","si",'i',0}, {"parse_float","sf",'f',0}, {"rgb","iii",'s',0},
   {"line","ffffs",'v',1}, {"text_width","si",'i',1}, {"line3d","ffffffs",'v',1}, {"cylinder","ffffffs",'v',1}, {"model","sfffff",'v',1}, {"random","ii",'i',0}, {"secure_random","ii",'i',0},
   {"wait","f",'v',0}, {"clock_seconds","",'f',0},
   {"window","iis",'v',1}, {"running","",'b',1}, {"begin_frame","s",'v',1}, {"end_frame","",'v',1}, {"frame_time","",'f',1},
@@ -78,7 +78,7 @@ static Type *findstruct(const char *s) { for (int i = 0; i < nstruct; i++) if (!
 static Type poison={VOID,0,0}; static Type tv={VOID,0,0}, ti={INT,0,0}, tf={FLOAT,0,0}, tb={BOOL,0,0}, ts={STR,0,0};
 /* what the program asks of C: headers, functions, libraries and extra source files */
 #define MAXEXT 2048
-typedef struct { int fn, n, line; const char *cname, *header; Type *pt[32], *ret; } Extern;
+typedef struct { int fn, n, line; const char *cname, *header; Type *pt[32], *ret; char scoped[32]; } Extern;
 static Extern externs[MAXEXT]; static int nexterns;
 static char *libs[128], *csources[128]; static int nlibs, ncsources; static char csource_std[128];
 static Type tptr={PTR,0,0};

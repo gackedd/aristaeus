@@ -2,7 +2,7 @@
 -- Text is sent as lines. There is no encryption.
 extern "tcp_shim.c" fn an_listen(port: int, everyone: bool) -> int
 extern "tcp_shim.c" fn an_accept(server: int, wait_ms: int) -> int
-extern "tcp_shim.c" fn an_connect(host: string, port: int) -> int
+extern "tcp_shim.c" fn an_connect(host: string, port: int, wait_ms: int) -> int
 extern "tcp_shim.c" fn an_next(conn: int, wait_ms: int) -> int
 extern "tcp_shim.c" fn an_line(conn: int) -> string
 extern "tcp_shim.c" fn an_send(conn: int, text: string) -> bool
@@ -34,10 +34,16 @@ fn accept(server: int, wait_ms: int) -> Option<int>
   return Option.Some(c)
 end
 
-fn connect(host: string, port: int) -> int
-  let c = an_connect(host, port)
+-- gives up after wait_ms milliseconds (-1 waits as long as the system does)
+fn connect_timeout(host: string, port: int, wait_ms: int) -> int
+  let c = an_connect(host, port, wait_ms)
   if c < 0 then error(`can't connect to {host}:{port}`) end
   return c
+end
+
+-- gives up after 30 seconds
+fn connect(host: string, port: int) -> int
+  return connect_timeout(host, port, 30000)
 end
 
 fn receive(conn: int, wait_ms: int) -> Got

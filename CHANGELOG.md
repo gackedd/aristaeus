@@ -1,4 +1,14 @@
 # Changelog
+## 0.15.0
+New: `sort(list, before)` with your own comparison (stable, any item type); runtime errors show
+who called; `float_text`; `std/utf8.ari`; `db.query_typed` keeps NULL and number types;
+`tcp.connect_timeout`; `scoped fn(...)` for callbacks that C does not keep; TCP clients try IPv6
+and IPv4, and `listen_public` accepts both (IPv6 is untested).
+
+Fixed: `json.stringify` rounding numbers to 14 digits; `s[i]` and `substring` getting quadratically
+slower when two long strings are used in turn.
+
+Changed: `tcp.connect` now gives up after 30 seconds.
 ## 0.14.0
 **Breaking changes**
 - `http.get` and `http.post` return the HTTP status (such as 200) where they returned curl's exit

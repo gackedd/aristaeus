@@ -52,6 +52,16 @@ static int eq_fn(Type *t) {
   out(&H, "%s\n}\n", b.s); return id;
 }
 static char *temp(Type *t);
+/* lessN calls a program's comparison on two list items of one type */
+static Type *lessd[8192]; static int nlessd;
+static int less_fn(Type *t) {
+  for (int i = 0; i < nlessd; i++) if (lessd[i] == t) return i;
+  if (nlessd >= 8192) die(0, "too many sorted types");
+  int id = nlessd++; lessd[id] = t;
+  out(&HP, "static _Bool less%d(Clo*,const char*,const char*);\n", id);
+  out(&H, "static _Bool less%d(Clo*f,const char*a,const char*b){return ((_Bool(*)(Clo*,%s,%s))f->code)(f,*(%s*)a,*(%s*)b);}\n", id, ctype(t), ctype(t), ctype(t), ctype(t));
+  return id;
+}
 static char *tostr(Type *t, const char *v) { int f = show_fn(t); char *r = temp(&ts); out(&C, "{Str s={0};sb(&s,\"\");show%d(&s,%s,0);%s=s.p;}\n", f, v, r); return r; }
 static char *temp(Type *t) { char *n = fmt("t%d", ++ntmp); out(&C, "%s %s;\n", ctype(t), n); return n; }
 static char *conv(Node *e, Type *to) { char *v = gen(e); return to == &tf && e->type == &ti ? fmt("(double)%s", v) : v; }
@@ -61,7 +71,7 @@ static char *gen_user(Node *e) {   /* a struct constructor or one of the program
     if (u && u->k == STRUCT) { char *w[128]; int k = 0; for (; x; x = x->next, k++) w[k] = conv(x, u->ft[k]);
       r = temp(u); out(&C, "%s=ari_gc(sizeof(*%s));\n", r, r); for (int i = 0; i < k; i++) out(&C, "%s->m%d=%s;\n", r, i, w[i]); return r; }
     Fn *f = &fns[e->fn]; int n = 0; for (; x; x = x->next, n++) v[n] = conv(x, f->pt[n]);
-    r = f->ret == &tv ? 0 : temp(f->ret); if (r) out(&C, "%s=", r);
+    r = f->ret == &tv ? 0 : temp(f->ret); out(&C, "ari_site[depth]=%d;\n", l); if (r) out(&C, "%s=", r);
     out(&C, "f%d(", e->fn); for (int i = 0; i < n; i++) out(&C, "%s%s", i?",":"", v[i]); out(&C, ");\n"); return r;
 }
 static char *gen(Node *e) {
@@ -117,7 +127,7 @@ static char *gen(Node *e) {
       else { char *obj = gen(x); fp = temp(e->decl->ft[e->fn]); out(&C, "%s=%s->m%d;\n", fp, obj, e->fn); x = x->next; }
       FnType *ft = (FnType*)(e->sym ? e->sym->type : e->decl->ft[e->fn]);
       for (; x; x = x->next, k++) w[k] = conv(x, ft->arg[k]);
-      r = ft->ret == &tv ? 0 : temp(ft->ret); if (r) out(&C, "%s=", r);
+      r = ft->ret == &tv ? 0 : temp(ft->ret); out(&C, "ari_site[depth]=%d;\n", l); if (r) out(&C, "%s=", r);
       out(&C, "((%s(*)(Clo*", ctype(ft->ret)); for (int i = 0; i < k; i++) out(&C, ",%s", ctype(ft->arg[i]));
       out(&C, "))%s->code)(%s", fp, fp); for (int i = 0; i < k; i++) out(&C, ",%s", w[i]); out(&C, ");\n"); return r; }
     if (e->user > 0) return gen_user(e);
@@ -156,8 +166,9 @@ static char *gen(Node *e) {
     if (!strcmp(o,"get")) { Type *m = x->type; a = gen(x); b = gen(x->next); char *z = conv(x->next->next, m->elem); r = temp(m->elem);
       out(&C, "{long long j=ari_find(%s,ARI_K(%s));%s=j<0?%s:((%s*)%s->vals->data)[j];}\n", a, b, r, z, ctype(m->elem), a); return r; }
     if (!strcmp(o,"run") || !strcmp(o,"run_bytes")) { a = gen(x); b = gen(x->next); r = temp(e->type); out(&C, "%s=ari_gc(sizeof(*%s));%s->m1=ari_%s(%s,%s,&%s->m0,%d);\n", r, r, r, o, a, b, r, l); return r; }
-    if (!strcmp(o,"spawn")) { a = gen(x); r = temp(&ti); out(&C, "%s=ari_spawn(%s,%d);\n", r, a, l); return r; }
+    if (!strcmp(o,"spawn")) { a = gen(x); r = temp(&ti); out(&C, "ari_site[depth]=%d;\n", l); out(&C, "%s=ari_spawn(%s,%d);\n", r, a, l); return r; }
     if (!strcmp(o,"await")) { a = gen(x); r = temp(&ts); out(&C, "%s=ari_await(%s,%d);\n", r, a, l); return r; }
+    if (!strcmp(o,"sort") && x->next) { a = gen(x); b = gen(x->next); out(&C, "ari_site[depth]=%d;\nari_sort_by(%s,%s,less%d,%d);\n", l, a, b, less_fn(x->type->elem), l); return 0; }
     if (!strcmp(o,"sort")) { a = gen(x); Type *el = x->type->elem; out(&C, "ari_sort(%s,%d);\n", a, el == &ti ? 0 : el == &tf ? 1 : 2); return 0; }
     if (!strcmp(o,"reverse")) { a = gen(x); out(&C, "ari_reverse(%s);\n", a); return 0; }
     int nat = findnative(o);
@@ -175,7 +186,7 @@ static int touches(Node *n, Sym *y, int *blocked) {   /* counts uses of y other 
   int c = 0;
   for (; n; n = n->next) {
     if (n->op == S_RETURN || n->op == S_TRY || n->op == E_LAMBDA) *blocked = 1;
-    if (y->global && n->op == E_CALL && (n->user > 0 || n->sym || n->decl)) *blocked = 1;
+    if (y->global && n->op == E_CALL && (n->user > 0 || n->sym || n->decl || (!strcmp(n->s, "sort") && n->a && n->a->next))) *blocked = 1;
     if (n->op == S_ASSIGN && n->a->op == E_NAME && n->a->sym == y) {
       if (n->b->op == E_BIN && !strcmp(n->b->s, "..") && n->b->a == n->a) { c += touches(n->b->b, y, blocked); continue; }
       c++; }
@@ -287,7 +298,9 @@ static void declare_extern(int line, Node *top) {
   char *name = ident(); if (findfn(name) >= 0 || findstruct(name)) die(line, "'%s' is declared twice", name);
   const char *dot = strrchr(name, '.'); x->cname = dot ? dot + 1 : name; x->line = line; x->fn = nfn; x->header = header;
   f->name = name; f->line = line; f->ret = &tv; need("(");
-  while (!eat(")")) { if (f->n >= 16) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":"); f->pt[f->n] = ptype();
+  while (!eat(")")) { if (f->n >= 16) die(line, "too many parameters"); f->pn[f->n] = ident(); need(":");
+    x->scoped[f->n] = is("scoped") && !strcmp(toks[pos+1].s, "fn"); pos += x->scoped[f->n];
+    f->pt[f->n] = ptype();
     Type *t = f->pt[f->n];
     if (t->k == FUNC) { FnType *g = (FnType*)t;
       for (int i = 0; i < g->n; i++) if (!c_value(g->arg[i])) die(line, "a callback's parameters must be int, float, bool, string or ptr");
@@ -349,7 +362,7 @@ static void emit_trampolines(void) {
     for (int k = 0; k < f->n; k++) if (f->arg[k] == &ts) out(&C, "if(!a%d)ari_fail(\"C passed no string to a callback\",0);a%d=ari_dup(a%d,strlen(a%d));\n", k, k, k, k);
     out(&C, "%s((%s(*)(Clo*", v ? "" : "r=", ctype(f->ret)); for (int k = 0; k < f->n; k++) out(&C, ",%s", ctype(f->arg[k]));
     out(&C, "))f->code)(f"); for (int k = 0; k < f->n; k++) out(&C, ",a%d", k);
-    out(&C, ");\n}else{depth=t.depth;ari_pending=ari_err;ari_pending_line=ari_errline;}\nari_top=t.prev;%s}\n", v ? "" : "return r;"); }
+    out(&C, ");\n}else{ari_pending_depth=depth;depth=t.depth;ari_pending=ari_err;ari_pending_line=ari_errline;}\nari_top=t.prev;%s}\n", v ? "" : "return r;"); }
 }
 /* the body of the Aristaeus function that stands for a C function */
 static void emit_c_call(int k, Fn *f) {
@@ -362,12 +375,12 @@ static void emit_c_call(int k, Fn *f) {
   if (f->ret != &tv) out(&C, "%s r=", cabi(f->ret));
   out(&C, "ariw%d(", k);
   for (int p = 0; p < x->n; p++) { Type *t = x->pt[p]; int v = f->params[p]->id; out(&C, p ? "," : "");
-    if (t->k == FUNC) out(&C, "ari_cb%d,ari_keep_callback(v%d)", t->sid, v);
+    if (t->k == FUNC) out(&C, x->scoped[p] ? "ari_cb%d,(void*)v%d" : "ari_cb%d,ari_keep_callback(v%d)", t->sid, v);
     else if (t->k == LIST) out(&C, "l%d,n%d", p, p);
     else out(&C, "v%d", v); }
   out(&C, ");\n");
   for (int p = 0; p < x->n; p++) { Type *t = x->pt[p];
-    if (t->k == LIST) out(&C, "ARI_HOLD(l%d);\n", p); else if (t == &ts || t == &tptr) out(&C, "ARI_HOLD(v%d);\n", f->params[p]->id); }
+    if (t->k == LIST) out(&C, "ARI_HOLD(l%d);\n", p); else if (t == &ts || t == &tptr || (t->k == FUNC && x->scoped[p])) out(&C, "ARI_HOLD(v%d);\n", f->params[p]->id); }
   if (has_callbacks) out(&C, "ari_raise_pending();\n");
   if (f->ret == &ts) out(&C, "if(!r)ari_fail(\"a C function returned no string\",%d);return ari_dup(r,strlen(r));\n", f->line);
   else if (f->ret != &tv) out(&C, "return r;\n");

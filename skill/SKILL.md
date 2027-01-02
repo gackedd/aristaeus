@@ -1,9 +1,9 @@
 ---
 name: aristaeus
-description: Write, run, debug and explain programs in Aristaeus 0.14, the user's own typed, Luau-style language (.ari files) that compiles to native code through C. Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
+description: Write, run, debug and explain programs in Aristaeus 0.15, the user's own typed, Luau-style language (.ari files) that compiles to native code through C. Use whenever the user mentions Aristaeus or .ari files, asks for code "in my language", or wants to change the Aristaeus compiler.
 ---
 
-# Aristaeus 0.14
+# Aristaeus 0.15
 
 A typed language for apps, command line tools, servers, data tools and games.
 **It looks like Luau but is not Luau.** Use the sheet below. For anything it leaves out, read
@@ -102,11 +102,12 @@ end
 
 ## Built-ins
 - Output and input: `print` `read_line` `input_ready`
-- Convert: `str` `to_int` `to_float` `parse_int(s, fallback)` `parse_float(s, fallback)` `ord` `chr`
+- Convert: `str` `float_text` (full precision) `to_int` `to_float` `parse_int(s, fallback)` `parse_float(s, fallback)` `ord` `chr`
 - Text: `len` `split(s, sep)` `join(list, sep)` `trim` `upper` `lower` `find(s, t)` (0 if absent)
   `replace(s, a, b)` `substring(s, first, last)` `starts_with` `ends_with` `contains`
 - Lists: `push` `pop` `insert(xs, i, v)` `remove_at(xs, i)` `slice(xs, first, last)` `contains`
-  `sort` and `reverse` (both change the list and return nothing)
+  `sort(xs)` for numbers or strings, `sort(xs, fn(a: T, b: T) -> bool ... end)` for anything (true
+  when `a` goes first, stable), `reverse`. Both change the list and return nothing.
 - Maps: `has(m, k)` `get(m, k, fallback)` `remove(m, k)` `keys(m)` `len`
 - Math: `abs` `min` `max` `clamp` `lerp` `sqrt` `pow` `sin` `cos` `atan2` `floor` `ceil` `round`
   `random(lo, hi)` `secure_random(lo, hi)`
@@ -122,11 +123,12 @@ Importable from any folder. Use `as name` so their functions can't clash with yo
 |---|---|
 | `std/json.ari` | `parse(text) -> Value` (strict, raises), `stringify(v)`; `Value` is `Null`, `Bool(bool)`, `Num(float)`, `Text(string)`, `List([Value])`, `Object({string: Value})` |
 | `std/http.ari` | `get(url) -> (status, body)`, `post(url, content_type, data) -> (status, body)`; needs `curl` |
-| `std/sqlite.ari` | `open(path) -> ptr`, `query(db, sql, [params]) -> [[string]]`, `close(db)`; needs `libsqlite3-dev` |
+| `std/sqlite.ari` | `open(path) -> ptr`, `query(db, sql, [params]) -> [[string]]`, `query_typed(...) -> [[SqlValue]]` (`Null`, `Int`, `Float`, `Text`), `close(db)`; needs `libsqlite3-dev` |
 | `std/time.ari` | `now()`, `format(t, pattern)`, `format_utc`, `date_utc(t) -> Date`, `parse_utc(text) -> Option<int>` |
-| `std/tcp.ari` | `listen(port)`, `listen_public`, `accept(server, ms) -> Option<int>`, `connect(host, port)`, `receive(conn, ms) -> Got` (`Line(string)`, `Nothing`, `Closed`), `send_line(conn, text) -> bool`, `close` |
+| `std/tcp.ari` | `listen(port)`, `listen_public`, `accept(server, ms) -> Option<int>`, `connect(host, port)`, `connect_timeout(host, port, ms)`, `receive(conn, ms) -> Got` (`Line(string)`, `Nothing`, `Closed`), `send_line(conn, text) -> bool`, `close` |
 | `std/list.ari` | `map(xs, f)`, `filter(xs, f)`, `reduce(xs, start, f)`, `index_of(xs, v)` |
 | `std/option.ari` | `or_else(o, fallback)`, `is_some(o)` |
+| `std/utf8.ari` | `length(s)`, `chars(s)`, `sub(s, first, last)` count characters; `len` counts bytes |
 
 ```lua
 import "std/json.ari" as json
@@ -150,7 +152,8 @@ end
 ```lua
 extern "math.h" fn cbrt(x: float) -> float
 extern "shim.c" fn sum(xs: [int]) -> int            -- C gets: long long *xs, long long n
-extern "shim.c" fn each(count: int, f: fn(int))     -- C gets: count, void (*f)(void *, long long), void *data
+-- C gets: count, void (*f)(void *, long long), void *data. "scoped": C does not keep f
+extern "shim.c" fn each(count: int, f: scoped fn(int))
 each(3, fn(i: int) print(i) end)
 ```
 Read `references/C.md` before writing the C side.

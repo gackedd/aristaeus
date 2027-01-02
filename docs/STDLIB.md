@@ -4,7 +4,7 @@
 | Area | Functions |
 |---|---|
 | Output, input | `print` `read_line` `input_ready` |
-| Convert | `str` `to_int` `to_float` `parse_int(s, fallback)` `parse_float(s, fallback)` `ord` `chr` |
+| Convert | `str` `float_text` `to_int` `to_float` `parse_int(s, fallback)` `parse_float(s, fallback)` `ord` `chr` |
 | Text | `len` `split` `join` `trim` `upper` `lower` `find` `replace` `substring` `starts_with` `ends_with` `contains` |
 | Lists | `len` `push` `pop` `insert` `remove_at` `slice` `contains` `sort` `reverse` |
 | Maps | `len` `has` `get(m, key, fallback)` `remove` `keys` |
@@ -26,11 +26,49 @@ They are built into `aris`, so `import "std/NAME.ari"` works from any folder. Th
 |---|---|
 | `std/list.ari` | `map` `filter` `reduce` `index_of` |
 | `std/option.ari` | `or_else` `is_some` |
+| `std/utf8.ari` | `length` `chars` `sub`, counting characters instead of bytes |
 | `std/json.ari` | `parse` `stringify` |
 | `std/http.ari` | `get` `post`, including https (needs `curl`) |
-| `std/sqlite.ari` | `open` `query` `close` (needs `libsqlite3-dev`) |
+| `std/sqlite.ari` | `open` `query` `query_typed` `close` (needs `libsqlite3-dev`) |
 | `std/time.ari` | `now` `format` `format_utc` `date_utc` `parse_utc` |
-| `std/tcp.ari` | `listen` `listen_public` `accept` `connect` `receive` `send_line` `close` |
+| `std/tcp.ari` | `listen` `listen_public` `accept` `connect` `connect_timeout` `receive` `send_line` `close` |
+
+### Sorting
+`sort(xs)` sorts numbers or strings. `sort(xs, before)` sorts anything: `before(a, b)` returns
+true when `a` belongs in front of `b`. Items that are equal keep their order.
+
+```lua
+struct Bee name: string, jars: int end
+var bees = [Bee("Clover", 4), Bee("Thyme", 9)]
+sort(bees, fn(a: Bee, b: Bee) -> bool return a.jars > b.jars end)
+print(bees[1].name)      -- Thyme
+```
+
+### Text and characters
+Strings are bytes: `len`, `s[i]` and `substring` count bytes, and `upper` and `lower` change only
+the letters A to Z. `std/utf8.ari` counts characters. `str` shows a float with 14 digits;
+`float_text` gives every digit needed to read back the same number.
+
+```lua
+import "std/utf8.ari" as utf8
+print(len("héllo"), utf8.length("héllo"))   -- 6 5
+```
+
+### SQLite
+`query` returns text only. `query_typed` returns `SqlValue` cases: `Null`, `Int`, `Float`, `Text`.
+
+```lua
+import "std/sqlite.ari" as db
+
+let d = db.open(":memory:")
+match db.query_typed(d, "select null", [])[1][1]
+case db.SqlValue.Null then print("no value")
+case db.SqlValue.Int(n) then print(n)
+case db.SqlValue.Float(f) then print(f)
+case db.SqlValue.Text(s) then print(s)
+end
+db.close(d)
+```
 
 ### JSON
 `parse` is strict and raises an error on anything that is not valid JSON. Two limits: `\u0000`

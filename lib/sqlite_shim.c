@@ -14,4 +14,7 @@ long long aq_params(void *s) { return sqlite3_bind_parameter_count(s); }
 long long aq_step(void *s) { int r = sqlite3_step(s); return r == SQLITE_ROW ? 1 : r == SQLITE_DONE ? 0 : -1; }
 long long aq_columns(void *s) { return sqlite3_column_count(s); }
 const char *aq_column(void *s, long long i) { const unsigned char *t = sqlite3_column_text(s, (int)i); return t ? (const char *)t : ""; }
+long long aq_type(void *s, long long i) { return sqlite3_column_type(s, (int)i); }
+long long aq_int(void *s, long long i) { return sqlite3_column_int64(s, (int)i); }
+double aq_double(void *s, long long i) { return sqlite3_column_double(s, (int)i); }
 void aq_finish(void *s) { sqlite3_finalize(s); }

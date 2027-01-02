@@ -1,0 +1,31 @@
+-- Text as UTF-8 characters:  import "std/utf8.ari" as utf8
+-- Built-in len, indexing and substring count bytes; these count characters (code points).
+-- A byte that is not part of valid-looking UTF-8 counts as one character.
+
+fn chars(s: string) -> [string]
+  var out: [string] = []
+  var i = 1
+  while i <= len(s) do
+    let first = ord(s[i])
+    var size = 1
+    if first >= 240 and first < 248 then size = 4
+    elseif first >= 224 and first < 240 then size = 3
+    elseif first >= 192 and first < 224 then size = 2
+    end
+    var have = 1
+    while have < size and i + have <= len(s) and ord(s[i + have]) >= 128 and ord(s[i + have]) < 192 do have += 1 end
+    if have < size then have = 1 end
+    push(out, substring(s, i, i + have - 1))
+    i += have
+  end
+  return out
+end
+
+fn length(s: string) -> int
+  return len(chars(s))
+end
+
+-- characters first to last, counting from 1
+fn sub(s: string, first: int, last: int) -> string
+  return join(slice(chars(s), first, last), "")
+end
